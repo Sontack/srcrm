@@ -119,6 +119,10 @@ export interface Contact {
   email?: string;
   company?: string;
   avatar_url?: string;
+  is_blocked?: boolean;
+  blocked_at?: string | null;
+  blocked_by?: string | null;
+  block_reason?: string | null;
   created_at: string;
   updated_at: string;
   /** Hydrated by queries that embed `contact_tags(tags(*))` (e.g. the
@@ -167,15 +171,18 @@ export interface ContactNote {
 }
 
 export type ConversationStatus = 'open' | 'pending' | 'closed';
+export type ConversationHiddenType = 'manual' | 'auto';
 
 export interface Conversation {
   id: string;
   user_id: string;
+  account_id?: string;
   contact_id: string;
   status: ConversationStatus;
   assigned_agent_id?: string;
   last_message_text?: string;
   last_message_at?: string;
+  last_activity_at?: string | null;
   unread_count: number;
   last_inbound_at?: string | null;
   last_reply_at?: string | null;
@@ -196,6 +203,50 @@ export interface Conversation {
   ai_reply_count?: number;
   ai_handoff_summary?: string | null;
   handling_mode?: 'ai' | 'human' | string;
+  /** Smart Conversation Management (migration 066) */
+  is_hidden?: boolean;
+  hidden_type?: ConversationHiddenType | null;
+  hidden_at?: string | null;
+  hidden_reason?: string | null;
+  pre_hide_status?: ConversationStatus | null;
+  is_blocked?: boolean;
+  blocked_at?: string | null;
+  blocked_by?: string | null;
+  block_reason?: string | null;
+}
+
+export interface BlockedNumber {
+  id: string;
+  account_id: string;
+  contact_id?: string | null;
+  conversation_id?: string | null;
+  phone: string;
+  phone_normalized: string;
+  wa_user_id?: string | null;
+  reason?: string | null;
+  blocked_by?: string | null;
+  blocked_at: string;
+  meta_block_synced?: boolean;
+  meta_block_error?: string | null;
+  created_at: string;
+  updated_at: string;
+  contact?: Pick<Contact, 'id' | 'name' | 'phone' | 'company' | 'wa_username'> | null;
+}
+
+export interface MessageForward {
+  id: string;
+  account_id: string;
+  source_message_id: string;
+  source_conversation_id: string;
+  target_conversation_id: string;
+  target_message_id?: string | null;
+  target_contact_id?: string | null;
+  target_phone: string;
+  forwarded_by?: string | null;
+  content_type: string;
+  content_preview?: string | null;
+  media_url?: string | null;
+  created_at: string;
 }
 
 // ============================================================
@@ -281,6 +332,11 @@ export interface Message {
   error_code?: number | null;
   error_title?: string | null;
   error_details?: string | null;
+  /** Message forwarding metadata (migration 066). */
+  is_forwarded?: boolean;
+  forwarded_from_message_id?: string | null;
+  forwarded_from_conversation_id?: string | null;
+  forwarded_from_sender?: string | null;
 }
 
 export type ReactionActor = 'customer' | 'agent';

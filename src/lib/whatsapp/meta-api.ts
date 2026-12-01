@@ -1260,3 +1260,83 @@ export async function downloadMedia(
   const buffer = Buffer.from(await response.arrayBuffer())
   return { buffer, contentType }
 }
+
+export interface WhatsAppUserBlockArgs {
+  phoneNumberId: string
+  accessToken: string
+  users: string[]
+}
+
+export interface WhatsAppUserBlockResult {
+  synced: boolean
+  error?: string
+}
+
+/**
+ * Best-effort WhatsApp Cloud API block (`POST /{phone_number_id}/block_users`).
+ * Meta rolled this endpoint out on v21+ Cloud API for eligible WABAs; older
+ * accounts or test numbers may return 400/404, so CRM blocking never fails if
+ * Meta rejects the API call.
+ */
+export async function blockWhatsAppUsers(
+  args: WhatsAppUserBlockArgs
+): Promise<WhatsAppUserBlockResult> {
+  const { phoneNumberId, accessToken, users } = args
+  const cleaned = Array.from(new Set(users.map((u) => u.trim()).filter(Boolean)))
+  if (!phoneNumberId || !accessToken || cleaned.length === 0) {
+    return { synced: false, error: 'Missing WhatsApp credentials or user identifier' }
+  }
+  try {
+    const response = await fetch(`${META_API_BASE}/${phoneNumberId}/block_users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        block_users: cleaned.map((user) => ({ user })),
+      }),
+    })
+    if (response.ok) {
+      return { synced: true }
+    }
+    const err = await readMetaError(response, `Meta block_users failed (${response.status})`)
+    return { synced: false, error: err.message }
+  } catch (err) {
+    return { synced: false, error: err instanceof Error ? err.message : 'Meta block_users network error' }
+  }
+}
+
+/**
+ * Best-effort WhatsApp Cloud API unblock (`DELETE /{phone_number_id}/block_users`).
+ */
+export async function unblockWhatsAppUsers(
+  args: WhatsAppUserBlockArgs
+): Promise<WhatsAppUserBlockResult> {
+  const { phoneNumberId, accessToken, users } = args
+  const cleaned = Array.from(new Set(users.map((u) => u.trim()).filter(Boolean)))
+  if (!phoneNumberId || !accessToken || cleaned.length === 0) {
+    return { synced: false, error: 'Missing WhatsApp credentials or user identifier' }
+  }
+  try {
+    const response = await fetch(`${META_API_BASE}/${phoneNumberId}/block_users`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        block_users: cleaned.map((user) => ({ user })),
+      }),
+    })
+    if (response.ok) {
+      return { synced: true }
+    }
+    const err = await readMetaError(response, `Meta unblock_users failed (${response.status})`)
+    return { synced: false, error: err.message }
+  } catch (err) {
+    return { synced: false, error: err instanceof Error ? err.message : 'Meta unblock_users network error' }
+  }
+}

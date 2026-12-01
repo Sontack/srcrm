@@ -16,6 +16,7 @@ import {
   RATE_LIMITS,
 } from '@/lib/rate-limit'
 import { getT } from '@/lib/i18n/translate'
+import { getBlockedIndex, matchesBlockedIndex } from '@/lib/inbox/blocking'
 
 const t = getT('Api')
 
@@ -163,12 +164,24 @@ export async function POST(request: Request) {
     }
     const templateRow = resolvedTemplate.row
 
+    const blockedIndex = await getBlockedIndex(supabase, accountId)
+
     const results: BroadcastResult[] = []
     let sentCount = 0
     let failedCount = 0
 
     for (const recipient of recipients) {
       const sanitized = sanitizePhoneForMeta(recipient.phone)
+
+      if (matchesBlockedIndex(blockedIndex, { phone: recipient.phone })) {
+        results.push({
+          phone: recipient.phone,
+          status: 'failed',
+          error: 'Recipient is blocked and excluded from broadcasts',
+        })
+        failedCount++
+        continue
+      }
 
       if (!isValidE164(sanitized)) {
         results.push({

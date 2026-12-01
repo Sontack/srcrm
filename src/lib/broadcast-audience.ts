@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { fetchAllInChunks, fetchAllPages } from '@/lib/supabase/paged-query';
+import { getBlockedIndex, matchesBlockedIndex, type BlockedIndex } from '@/lib/inbox/blocking';
 import type { Contact } from '@/types';
 
 export type CustomFieldOperator = 'is' | 'is_not' | 'contains' | 'gt' | 'lt';
@@ -236,6 +237,18 @@ async function fetchAudienceContactIds(
   return null;
 }
 
+async function fetchBlockedIndexSafe(
+  db: SupabaseClient,
+  accountId?: string | null,
+): Promise<BlockedIndex | null> {
+  if (!accountId) return null;
+  try {
+    return await getBlockedIndex(db, accountId);
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveAudienceContacts(
   db: SupabaseClient,
   audience: AudienceConfig,
@@ -243,26 +256,34 @@ export async function resolveAudienceContacts(
   resolveManual?: (rows: ManualAudienceRow[]) => Promise<Contact[]>,
 ): Promise<Contact[]> {
   const excluded = await fetchExcludedIds(db, audience);
-  const keep = (contact: Contact) => !excluded.has(contact.id);
+  let contacts: Contact[];
 
   if (audience.type === 'all') {
-    return (await fetchAllContacts(db)).filter(keep);
-  }
-  if (audience.type === 'csv') {
+    contacts = await fetchAllContacts(db);
+  } else if (audience.type === 'csv') {
     if (!audience.csvContacts) return [];
-    return (await resolveCsv(audience.csvContacts)).filter(keep);
-  }
-  if (audience.type === 'manual') {
+    contacts = await resolveCsv(audience.csvContacts);
+  } else if (audience.type === 'manual') {
     if (!audience.manualContacts) return [];
     const resolver = resolveManual || resolveCsv;
-    return (await resolver(audience.manualContacts)).filter(keep);
+    contacts = await resolver(audience.manualContacts);
+  } else {
+    const ids = await fetchAudienceContactIds(db, audience);
+    if (!ids) return [];
+    const wanted = [...ids].filter((id) => !excluded.has(id));
+    if (wanted.length === 0) return [];
+    contacts = await fetchContactsByIds(db, wanted);
   }
 
-  const ids = await fetchAudienceContactIds(db, audience);
-  if (!ids) return [];
-  const wanted = [...ids].filter((id) => !excluded.has(id));
-  if (wanted.length === 0) return [];
-  return fetchContactsByIds(db, wanted);
+  const accountId = contacts.find((c) => c.account_id)?.account_id ?? null;
+  const blockedIndex = await fetchBlockedIndexSafe(db, accountId);
+
+  return contacts.filter((contact) => {
+    if (excluded.has(contact.id)) return false;
+    if (contact.is_blocked) return false;
+    if (blockedIndex && matchesBlockedIndex(blockedIndex, contact)) return false;
+    return true;
+  });
 }
 
 export async function countAudience(

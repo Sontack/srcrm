@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { reopenClosedConversation } from './reopen'
+import { reopenClosedConversation, restoreConversationOnInbound } from './reopen'
 
 /**
  * Regression cover for issue #409's "closed conversation lockout": an
@@ -107,5 +107,51 @@ describe('reopenClosedConversation', () => {
 
     expect(spy).toHaveBeenCalled()
     spy.mockRestore()
+  })
+})
+
+describe('restoreConversationOnInbound', () => {
+  it('restores manually hidden and auto-hidden conversations to open', async () => {
+    const { client, calls } = stubClient()
+    const hiddenRes = await restoreConversationOnInbound(client, {
+      id: 'conv-h',
+      status: 'pending',
+      is_hidden: true,
+      is_blocked: false,
+    })
+
+    expect(hiddenRes).toEqual({ restored: true, reason: 'restored_hidden' })
+    expect(calls[0].payload).toMatchObject({
+      status: 'open',
+      is_hidden: false,
+      hidden_type: null,
+      pre_hide_status: null,
+    })
+  })
+
+  it('moves pending conversations back to open when customer replies', async () => {
+    const { client, calls } = stubClient()
+    const pendRes = await restoreConversationOnInbound(client, {
+      id: 'conv-p',
+      status: 'pending',
+      is_hidden: false,
+      is_blocked: false,
+    })
+
+    expect(pendRes).toEqual({ restored: true, reason: 'reopened_pending' })
+    expect(calls[0].payload).toMatchObject({ status: 'open', is_hidden: false })
+  })
+
+  it('never restores or opens blocked conversations on inbound messages', async () => {
+    const { client, calls } = stubClient()
+    const blockedRes = await restoreConversationOnInbound(client, {
+      id: 'conv-b',
+      status: 'closed',
+      is_hidden: true,
+      is_blocked: true,
+    })
+
+    expect(blockedRes).toEqual({ restored: false, reason: 'blocked' })
+    expect(calls).toEqual([])
   })
 })

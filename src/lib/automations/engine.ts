@@ -26,6 +26,7 @@ import { validateInteractivePayload } from '@/lib/whatsapp/interactive'
 import { isDeliverableUrl } from '@/lib/webhooks/ssrf'
 import { getT } from '@/lib/i18n/translate'
 import { isWithinTimeWindow } from './time-of-day'
+import { isRecipientBlocked } from '@/lib/inbox/blocking'
 
 /** Step errors land in automation_logs and are shown on the logs page. */
 const tErr = getT('LibErrors.engine')
@@ -123,6 +124,15 @@ export async function runAutomationsForTrigger(input: DispatchInput): Promise<vo
       }
     }
 
+    const blocked = await isRecipientBlocked(db, input.accountId, {
+      contactId: input.contactId ?? null,
+      conversationId: input.context?.conversation_id ?? null,
+    })
+    if (blocked) {
+      console.info('[automations] Contact/conversation is blocked — skipping automation dispatch')
+      return
+    }
+
     const { data: automations, error } = await db
       .from('automations')
       .select('*')
@@ -186,6 +196,16 @@ export async function resumePendingExecution(pending: {
   if (!(automation as Automation).is_active) {
     await markPending(pending.id, 'expired')
     await setLogError(pending.log_id, tErr('pausedWhileWaiting'))
+    return
+  }
+
+  if (
+    await isRecipientBlocked(db, pending.account_id, {
+      contactId: pending.contact_id ?? null,
+      conversationId: pending.context?.conversation_id ?? null,
+    })
+  ) {
+    await markPending(pending.id, 'expired')
     return
   }
 

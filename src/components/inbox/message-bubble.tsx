@@ -18,6 +18,7 @@ import {
   Sparkles,
   Reply,
   ExternalLink,
+  Forward,
   Phone,
   Copy,
   type LucideIcon,
@@ -403,6 +404,21 @@ export function MessageBubble({
             : "rounded-bl-md bg-muted text-foreground",
         )}
       >
+        {message.is_forwarded && (
+          <div
+            className={cn(
+              "mb-1 flex items-center gap-1 text-[10px] italic",
+              isAgent ? "text-primary-foreground/80" : "text-muted-foreground",
+            )}
+          >
+            <Forward className="h-3 w-3 shrink-0" />
+            <span>
+              {message.forwarded_from_sender
+                ? t("forwardedFrom", { sender: message.forwarded_from_sender })
+                : t("forwarded")}
+            </span>
+          </div>
+        )}
         {reply && (
           <ReplyQuote
             authorLabel={reply.authorLabel}

@@ -42,6 +42,7 @@ import {
 } from '@/lib/whatsapp/phone-utils';
 import { resolveContactSendTarget } from '@/lib/whatsapp/wa-identity';
 import { applyPendingMessageStatuses } from '@/lib/whatsapp/message-status-sync';
+import { isRecipientBlocked } from '@/lib/inbox/blocking';
 import type { MessageTemplate } from '@/types';
 import {
   resolveTemplateRow,
@@ -90,6 +91,10 @@ export interface SendMessageParams {
   interactivePayload?: InteractiveMessagePayload | null;
   replyToMessageId?: string | null;
   senderId?: string | null;
+  isForwarded?: boolean;
+  forwardedFromMessageId?: string | null;
+  forwardedFromConversationId?: string | null;
+  forwardedFromSender?: string | null;
 }
 
 export interface SendMessageResult {
@@ -204,6 +209,10 @@ export async function sendMessageToConversation(
     templateMessageParams,
     interactivePayload,
     replyToMessageId,
+    isForwarded,
+    forwardedFromMessageId,
+    forwardedFromConversationId,
+    forwardedFromSender,
   } = params;
 
   if (!conversationId) {
@@ -237,6 +246,24 @@ export async function sendMessageToConversation(
   }
 
   const contact = conversation.contact;
+
+  const recipientIsBlocked =
+    Boolean(conversation.is_blocked) ||
+    Boolean(contact?.is_blocked) ||
+    (await isRecipientBlocked(db, accountId, {
+      conversationId,
+      contactId: contact?.id ?? null,
+      phone: contact?.phone ?? null,
+      waUserId: contact?.wa_user_id ?? null,
+    }));
+
+  if (recipientIsBlocked) {
+    throw new SendMessageError(
+      'blocked',
+      'Cannot send messages to a blocked contact or phone number',
+      403
+    );
+  }
 
   // A contact is addressable by phone number OR by business-scoped user
   // ID. Meta withholds the phone number for a customer who has adopted
@@ -495,6 +522,14 @@ export async function sendMessageToConversation(
       message_id: waMessageId,
       status: 'sent',
       reply_to_message_id: replyToMessageId || null,
+      ...(isForwarded
+        ? {
+            is_forwarded: true,
+            forwarded_from_message_id: forwardedFromMessageId ?? null,
+            forwarded_from_conversation_id: forwardedFromConversationId ?? null,
+            forwarded_from_sender: forwardedFromSender ?? null,
+          }
+        : {}),
     })
     .select()
     .single();
@@ -515,14 +550,32 @@ export async function sendMessageToConversation(
       ? interactivePayloadPreviewText(interactivePayload!)
       : persistedText || `[${messageType}]`;
 
-  await db
+  const sentAtIso = new Date().toISOString();
+  const { error: convUpdErr } = await db
     .from('conversations')
     .update({
       last_message_text: lastMessageText,
-      last_message_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      last_message_at: sentAtIso,
+      last_activity_at: sentAtIso,
+      is_hidden: false,
+      hidden_type: null,
+      hidden_at: null,
+      hidden_reason: null,
+      pre_hide_status: null,
+      updated_at: sentAtIso,
     })
     .eq('id', conversationId);
+
+  if (convUpdErr) {
+    await db
+      .from('conversations')
+      .update({
+        last_message_text: lastMessageText,
+        last_message_at: sentAtIso,
+        updated_at: sentAtIso,
+      })
+      .eq('id', conversationId);
+  }
 
   // Pause any active Flow run for this contact — the agent stepping in
   // is the strongest "yield, human is here" signal. Best-effort.

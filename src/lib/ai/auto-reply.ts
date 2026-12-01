@@ -6,6 +6,7 @@ import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import { executeAiSkillPipeline } from './skill-engine'
 import { recordInternalConversationEvent } from '@/lib/inbox/conversation-events'
+import { isRecipientBlocked } from '@/lib/inbox/blocking'
 
 const inFlightInbounds = new Set<string>()
 import {
@@ -90,11 +91,19 @@ export async function dispatchInboundToAiReply(
 
     const { data: conv, error: convErr } = await db
       .from('conversations')
-      .select('assigned_agent_id, ai_autoreply_disabled, ai_reply_count, handling_mode')
+      .select('assigned_agent_id, ai_autoreply_disabled, ai_reply_count, handling_mode, is_blocked')
       .eq('id', conversationId)
       .maybeSingle()
     if (convErr || !conv) {
       console.warn(`[ai auto-reply] Conversation ${conversationId} lookup failed:`, convErr)
+      return
+    }
+
+    if (
+      conv.is_blocked ||
+      (await isRecipientBlocked(db, accountId, { conversationId, contactId }))
+    ) {
+      console.log(`[ai auto-reply] Blocked: refusing AI auto-reply for blocked conversation ${conversationId}`)
       return
     }
 

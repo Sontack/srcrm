@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type ReactNode } from "react";
-import { CornerUpLeft, Copy, SmilePlus } from "lucide-react";
+import { CornerUpLeft, Copy, Forward, SmilePlus } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { shouldOpenTouchToolbar } from "@/lib/inbox/context-menu";
@@ -20,6 +20,7 @@ const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 interface MessageActionsProps {
   message: Message;
   onReply: () => void;
+  onForward?: () => void;
   onReact: (emoji: string) => void;
   children: ReactNode;
 }
@@ -32,6 +33,7 @@ interface MessageActionsProps {
 export function MessageActions({
   message,
   onReply,
+  onForward,
   onReact,
   children,
 }: MessageActionsProps) {
@@ -148,6 +150,19 @@ export function MessageActions({
         >
           <CornerUpLeft className="h-3.5 w-3.5" />
         </button>
+        {onForward && (
+          <button
+            type="button"
+            onClick={() => {
+              onForward();
+              setTouchOpen(false);
+            }}
+            className="flex h-5 w-5 items-center justify-center rounded-full text-popover-foreground hover:bg-muted hover:text-foreground"
+            aria-label={t("forward")}
+          >
+            <Forward className="h-3.5 w-3.5" />
+          </button>
+        )}
         <button
           type="button"
           onClick={handleCopy}

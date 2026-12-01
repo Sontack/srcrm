@@ -8,7 +8,14 @@ import {
   CONVERSATION_SELECT,
   normalizeConversation,
 } from "@/lib/inbox/conversations";
-import type { Conversation, Message, Contact, ConversationStatus } from "@/types";
+import type {
+  BlockedNumber,
+  Conversation,
+  Message,
+  Contact,
+  ConversationStatus,
+} from "@/types";
+import { toast } from "sonner";
 import { useRealtime } from "@/hooks/use-realtime";
 import { ConversationList } from "@/components/inbox/conversation-list";
 import { parseInboxFilter } from "@/lib/inbox/inbox-filters";
@@ -65,6 +72,40 @@ function InboxPageInner() {
    * once on conversationId-change as usual.
    */
   const [resyncToken, setResyncToken] = useState(0);
+  const [blockedNumbers, setBlockedNumbers] = useState<BlockedNumber[]>([]);
+
+  const fetchBlockedNumbers = useCallback(async () => {
+    try {
+      const res = await fetch("/api/inbox/blocked");
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      if (Array.isArray(data.blockedNumbers)) {
+        setBlockedNumbers(data.blockedNumbers as BlockedNumber[]);
+      }
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchBlockedNumbers();
+  }, [fetchBlockedNumbers, resyncToken]);
+
+  // Run backend debounced 7-day auto-hide sweep when inbox opens/resyncs
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/inbox/conversations/manage")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.hiddenCount > 0) {
+          setResyncToken((n) => n + 1);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   /**
    * Whether the desktop contact sidebar (tags / deals / notes) is shown.
@@ -238,20 +279,35 @@ function InboxPageInner() {
         // knownConvIdsRef for why a closure flag inside the updater would
         // always read false here.
         if (knownConvIdsRef.current.has(newMsg.conversation_id)) {
+          const isInbound = newMsg.sender_type === "customer";
           setConversations((prev) =>
-            prev.map((c) =>
-              c.id === newMsg.conversation_id
-                ? {
-                    ...c,
-                    last_message_text: newMsg.content_text ?? "",
-                    last_message_at: newMsg.created_at,
-                    unread_count:
-                      activeConversation?.id === newMsg.conversation_id
-                        ? 0
-                        : c.unread_count + 1,
-                  }
-                : c,
-            ),
+            prev.map((c) => {
+              if (c.id !== newMsg.conversation_id) return c;
+              const shouldAutoRestore =
+                isInbound &&
+                !c.is_blocked &&
+                (c.is_hidden || c.status === "pending" || c.status === "closed");
+              return {
+                ...c,
+                last_message_text: newMsg.content_text ?? "",
+                last_message_at: newMsg.created_at,
+                last_activity_at: newMsg.created_at,
+                ...(shouldAutoRestore
+                  ? {
+                      is_hidden: false,
+                      hidden_type: null,
+                      hidden_at: null,
+                      hidden_reason: null,
+                      pre_hide_status: null,
+                      status: "open" as ConversationStatus,
+                    }
+                  : {}),
+                unread_count:
+                  activeConversation?.id === newMsg.conversation_id
+                    ? 0
+                    : c.unread_count + 1,
+              };
+            }),
           );
         } else {
           // First time we're seeing this conv: the conv-INSERT event
@@ -573,6 +629,161 @@ function InboxPageInner() {
     [activeConversation]
   );
 
+  const handleManageAction = useCallback(
+    async (
+      conversationIds: string[],
+      action: "hide" | "unhide" | "block" | "unblock" | "set_status",
+      opts?: { status?: ConversationStatus; reason?: string },
+    ) => {
+      const res = await fetch("/api/inbox/conversations/manage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          conversationIds,
+          status: opts?.status,
+          reason: opts?.reason,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data?.error || t("manageActionFailed"));
+        return;
+      }
+
+      if (action === "hide") toast.success(t("hiddenSuccess"));
+      else if (action === "unhide") toast.success(t("unhiddenSuccess"));
+      else if (action === "block") toast.success(t("blockedSuccess"));
+      else if (action === "unblock") toast.success(t("unblockedSuccess"));
+      else if (action === "set_status") toast.success(t("statusUpdated"));
+
+      setResyncToken((n) => n + 1);
+      if (action === "block" || action === "unblock") {
+        void fetchBlockedNumbers();
+      }
+
+      // Synchronize open activeConversation immediately
+      if (activeConversation && conversationIds.includes(activeConversation.id)) {
+        if (action === "hide") {
+          setActiveConversation((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  is_hidden: true,
+                  hidden_type: "manual",
+                  pre_hide_status: prev.pre_hide_status ?? prev.status,
+                }
+              : prev,
+          );
+        } else if (action === "unhide") {
+          setActiveConversation((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  is_hidden: false,
+                  hidden_type: null,
+                  status: opts?.status ?? prev.pre_hide_status ?? prev.status,
+                  pre_hide_status: null,
+                }
+              : prev,
+          );
+        } else if (action === "block") {
+          setActiveConversation((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  is_blocked: true,
+                  is_hidden: false,
+                  ai_autoreply_disabled: true,
+                  handling_mode: "human",
+                }
+              : prev,
+          );
+        } else if (action === "unblock") {
+          setActiveConversation((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  is_blocked: false,
+                  is_hidden: false,
+                  status: "open",
+                }
+              : prev,
+          );
+        } else if (action === "set_status" && opts?.status) {
+          setActiveConversation((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: opts.status!,
+                  is_hidden: false,
+                  hidden_type: null,
+                }
+              : prev,
+          );
+        }
+      }
+    },
+    [activeConversation, fetchBlockedNumbers, t],
+  );
+
+  const handleManualBlockPhone = useCallback(
+    async (phone: string, reason?: string): Promise<boolean> => {
+      const res = await fetch("/api/inbox/blocked", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone, reason }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data?.error || t("manageActionFailed"));
+        return false;
+      }
+      toast.success(t("blockedSuccess"));
+      setResyncToken((n) => n + 1);
+      await fetchBlockedNumbers();
+      return true;
+    },
+    [fetchBlockedNumbers, t],
+  );
+
+  const handleUnblockRecord = useCallback(
+    async (target: {
+      blockId?: string;
+      phone?: string;
+      contactId?: string | null;
+      conversationId?: string | null;
+    }) => {
+      const res = await fetch("/api/inbox/blocked", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(target),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data?.error || t("manageActionFailed"));
+        return;
+      }
+      toast.success(t("unblockedSuccess"));
+      setResyncToken((n) => n + 1);
+      await fetchBlockedNumbers();
+    },
+    [fetchBlockedNumbers, t],
+  );
+
+  const handleSelectConversationById = useCallback(
+    async (convId: string) => {
+      const existing = conversations.find((c) => c.id === convId);
+      if (existing) {
+        setActiveConversation(existing);
+        return;
+      }
+      setResyncToken((n) => n + 1);
+      await hydrateConversation(convId);
+    },
+    [conversations, hydrateConversation],
+  );
+
   // On mobile (<lg) we show a SINGLE pane — either the list or the
   // thread — rather than cramming both side-by-side. Selecting a
   // conversation slides the thread in; the thread's back button pops
@@ -610,6 +821,10 @@ function InboxPageInner() {
             onConversationsLoaded={handleConversationsLoaded}
             resyncToken={resyncToken}
             initialFilter={parseInboxFilter(searchParams.get("filter"))}
+            onManageAction={handleManageAction}
+            blockedNumbers={blockedNumbers}
+            onManualBlockPhone={handleManualBlockPhone}
+            onUnblockRecord={handleUnblockRecord}
           />
         </div>
 
@@ -645,6 +860,9 @@ function InboxPageInner() {
             onRefresh={handleManualRefresh}
             contactPanelOpen={contactPanelOpen}
             onToggleContactPanel={handleToggleContactPanel}
+            allConversations={conversations}
+            onManageAction={handleManageAction}
+            onSelectConversationById={handleSelectConversationById}
           />
         </div>
 

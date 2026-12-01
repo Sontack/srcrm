@@ -124,7 +124,7 @@ export async function POST(request: Request, { params }: Params) {
     // Confirm the conversation is in the caller's account and read current handling state
     const { data: conv, error: convErr } = await supabase
       .from('conversations')
-      .select('id, contact_id, ai_autoreply_disabled, handling_mode, assigned_agent_id, ai_handoff_summary')
+      .select('id, contact_id, ai_autoreply_disabled, handling_mode, assigned_agent_id, ai_handoff_summary, is_blocked')
       .eq('id', conversationId)
       .eq('account_id', accountId)
       .maybeSingle()
@@ -278,6 +278,12 @@ export async function POST(request: Request, { params }: Params) {
     }
 
     // Return to AI (`paused: false`)
+    if ((conv as { is_blocked?: boolean | null }).is_blocked) {
+      return NextResponse.json(
+        { error: 'Cannot reactivate AI auto-reply for a blocked conversation' },
+        { status: 403 },
+      )
+    }
     // Already in AI Active mode with no assigned human agent -> idempotent no-op
     if (!conv.ai_autoreply_disabled && conv.handling_mode === 'ai' && !conv.assigned_agent_id) {
       return NextResponse.json({

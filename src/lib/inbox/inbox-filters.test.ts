@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { Conversation } from "@/types";
 import {
   applyInboxFilter,
+  computeInboxFilterCounts,
   isAwaitingReply,
   isWindowClosing,
   parseInboxFilter,
+  sortInboxConversations,
 } from "./inbox-filters";
 
 const NOW = Date.parse("2026-10-16T12:00:00Z");
@@ -91,5 +93,53 @@ describe("applyInboxFilter", () => {
     const before = list.map((c) => c.id);
     applyInboxFilter(list, "waiting", NOW);
     expect(list.map((c) => c.id)).toEqual(before);
+  });
+});
+
+describe("Smart Inbox filters, counts, and ordering", () => {
+  const sample: Conversation[] = [
+    conv("c-closed", { status: "closed", last_message_at: ago(5) }),
+    conv("c-pending", { status: "pending", last_message_at: ago(10), unread_count: 2 }),
+    conv("c-open-older", { status: "open", last_message_at: ago(60) }),
+    conv("c-open-newest", { status: "open", last_message_at: ago(2), unread_count: 1 }),
+    conv("c-hidden-manual", { status: "open", is_hidden: true, hidden_type: "manual", unread_count: 3 }),
+    conv("c-hidden-auto", { status: "pending", is_hidden: true, hidden_type: "auto" }),
+    conv("c-blocked", { status: "open", is_blocked: true, unread_count: 4 }),
+  ];
+
+  it("orders Open first, Pending second, Closed third by recent activity", () => {
+    const visible = applyInboxFilter(sample, "all", NOW);
+    const ordered = sortInboxConversations(visible);
+    expect(ordered.map((c) => c.id)).toEqual([
+      "c-open-newest",
+      "c-open-older",
+      "c-pending",
+      "c-closed",
+    ]);
+  });
+
+  it("isolates hidden and blocked conversations into dedicated views", () => {
+    expect(applyInboxFilter(sample, "hidden", NOW).map((c) => c.id).sort()).toEqual([
+      "c-hidden-auto",
+      "c-hidden-manual",
+    ]);
+    expect(applyInboxFilter(sample, "blocked", NOW).map((c) => c.id)).toEqual([
+      "c-blocked",
+    ]);
+    expect(applyInboxFilter(sample, "open", NOW).map((c) => c.id).sort()).toEqual([
+      "c-open-newest",
+      "c-open-older",
+    ]);
+  });
+
+  it("computes accurate badge counts excluding hidden and blocked from main tabs", () => {
+    const counts = computeInboxFilterCounts(sample, NOW);
+    expect(counts.all).toBe(4);
+    expect(counts.open).toBe(2);
+    expect(counts.pending).toBe(1);
+    expect(counts.closed).toBe(1);
+    expect(counts.hidden).toBe(2);
+    expect(counts.blocked).toBe(1);
+    expect(counts.unread).toBe(2);
   });
 });

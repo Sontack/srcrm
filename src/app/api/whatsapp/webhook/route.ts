@@ -12,8 +12,9 @@ import {
   type WaIdentity,
 } from '@/lib/whatsapp/wa-identity'
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe'
-import { reopenClosedConversation } from '@/lib/conversations/reopen'
+import { reopenClosedConversation, restoreConversationOnInbound } from '@/lib/conversations/reopen'
 import { claimFirstInboundMessage } from '@/lib/conversations/first-inbound'
+import { isRecipientBlocked } from '@/lib/inbox/blocking'
 import {
   verifyMetaWebhookSignature,
   verifyTokenMatches,
@@ -751,6 +752,15 @@ async function processMessage(
     receivedAt
   )
 
+  // Check whether this contact/number is blocked before bumping or dispatching
+  // any automated replies/flows. History is still preserved in `messages`.
+  const senderBlocked = await isRecipientBlocked(supabaseAdmin(), accountId, {
+    conversationId: conversation.id,
+    contactId: contactRecord.id,
+    phone: identity.phone,
+    waUserId: identity.waUserId,
+  })
+
   // Update conversation. The unread bump is done DB-side (migration 037's
   // bump_conversation_on_inbound) rather than as a read-modify-write of the
   // snapshot loaded above: two inbound messages for the same conversation
@@ -770,16 +780,43 @@ async function processMessage(
     console.error('Error updating conversation:', convError)
   }
 
-  // A customer writing again re-opens the thread (issue #409). Kept as a
-  // separate conditional statement rather than a `status` field on the
-  // update above so the write can be gated on the row's CURRENT status in
-  // SQL — see the helper for why that matters.
-  await reopenClosedConversation(supabaseAdmin(), conversation)
+  if (senderBlocked) {
+    // Keep conversation blocked and ensure AI remains disabled.
+    await supabaseAdmin()
+      .from('conversations')
+      .update({
+        is_blocked: true,
+        is_hidden: false,
+        ai_autoreply_disabled: true,
+        handling_mode: 'human',
+        last_activity_at: new Date().toISOString(),
+      })
+      .eq('id', conversation.id)
+      .then(() => undefined, () => undefined)
+  } else {
+    // Restore hidden (manual or auto) / pending / closed conversations back to Open.
+    const restoreOutcome = await restoreConversationOnInbound(supabaseAdmin(), conversation)
+    if (!restoreOutcome.restored && conversation.status === 'closed') {
+      await reopenClosedConversation(supabaseAdmin(), conversation)
+    }
+  }
+
+  // NOTE: 7-day auto-hide sweep runs on backend cron (/api/inbox/cron),
+  // pg_cron, and /api/inbox/conversations/manage so webhook inbound keeps
+  // RPC calls minimal and strictly dedicated to bump_conversation_on_inbound.
 
   // If this contact was a recent broadcast recipient, flag the reply
   // so the broadcast's `replied_count` advances (via the aggregate
   // trigger installed in migration 003).
   await flagBroadcastReplyIfAny(accountId, contactRecord.id)
+
+  if (senderBlocked) {
+    console.info('[webhook] Inbound message from blocked contact — skipping Flows, Automations, and AI auto-reply:', {
+      conversationId: conversation.id,
+      contactId: contactRecord.id,
+    })
+    return
+  }
 
   // ============================================================
   // Flow runner dispatch.

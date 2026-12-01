@@ -28,6 +28,7 @@ import {
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body';
 import type { MessageTemplate } from '@/types';
 import { findOrCreateContact } from '@/lib/api/v1/contacts';
+import { getBlockedIndex, matchesBlockedIndex } from '@/lib/inbox/blocking';
 
 /** Thrown by createBroadcast on a caller-visible failure; route maps it. */
 export class BroadcastError extends Error {
@@ -149,6 +150,13 @@ export async function createBroadcast(
   // `to` is raw integrator input, so the leading `+` is required — a
   // national-format number would otherwise be delivered to whichever
   // country its leading digits spell (issue #586).
+  let blockedIndex: Awaited<ReturnType<typeof getBlockedIndex>> | null = null;
+  try {
+    blockedIndex = await getBlockedIndex(db, accountId);
+  } catch {
+    blockedIndex = null;
+  }
+
   const resolved: { contactId: string; phone: string; params: string[] }[] = [];
   let rejected = 0;
   for (const r of recipients) {
@@ -158,9 +166,17 @@ export async function createBroadcast(
       rejected++;
       continue;
     }
+    if (blockedIndex && matchesBlockedIndex(blockedIndex, { phone: sanitized })) {
+      rejected++;
+      continue;
+    }
     const { id } = await findOrCreateContact(db, accountId, auditUserId, {
       phone: to,
     });
+    if (blockedIndex && matchesBlockedIndex(blockedIndex, { id, phone: sanitized })) {
+      rejected++;
+      continue;
+    }
     resolved.push({
       contactId: id,
       phone: sanitized,

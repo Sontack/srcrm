@@ -30,7 +30,21 @@ import {
   Sparkles,
   User,
   AlertTriangle,
+  Ban,
+  EyeOff,
+  Eye,
+  ShieldCheck,
 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { ForwardMessageDialog } from "./forward-message-dialog";
 import { format, isToday, isYesterday, differenceInHours } from "date-fns";
 import { useTranslations } from "next-intl";
 import { Badge } from "@/components/ui/badge";
@@ -136,6 +150,13 @@ interface MessageThreadProps {
    */
   contactPanelOpen?: boolean;
   onToggleContactPanel?: () => void;
+  allConversations?: Conversation[];
+  onManageAction?: (
+    conversationIds: string[],
+    action: "hide" | "unhide" | "block" | "unblock" | "set_status",
+    opts?: { status?: ConversationStatus; reason?: string },
+  ) => Promise<void>;
+  onSelectConversationById?: (conversationId: string) => void;
 }
 
 function formatDateSeparator(dateStr: string, t: ReturnType<typeof useTranslations>): string {
@@ -196,6 +217,9 @@ export function MessageThread({
   onRefresh,
   contactPanelOpen,
   onToggleContactPanel,
+  allConversations = [],
+  onManageAction,
+  onSelectConversationById,
 }: MessageThreadProps) {
   const t = useTranslations("Inbox.messageThread");
   const tTimer = useTranslations("Inbox.sessionTimer");
@@ -250,6 +274,10 @@ export function MessageThread({
   // doesn't feel like a no-op. Cleared via the timer ref on unmount.
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [takeoverBusy, setTakeoverBusy] = useState(false);
+  const [manageBusy, setManageBusy] = useState(false);
+  const [blockDialogOpen, setBlockDialogOpen] = useState(false);
+  const [blockReason, setBlockReason] = useState("");
+  const [forwardingMessage, setForwardingMessage] = useState<Message | null>(null);
   const [internalEvents, setInternalEvents] = useState<InternalConversationEvent[]>([]);
   const [eventsVersion, setEventsVersion] = useState(0);
 
@@ -1278,6 +1306,80 @@ export function MessageThread({
             </DropdownMenuContent>
           </DropdownMenu>
 
+          {/* Hide / Unhide quick button */}
+          {onManageAction && !(conversation.is_blocked || contact?.is_blocked) && (
+            <button
+              type="button"
+              disabled={manageBusy}
+              onClick={async () => {
+                if (manageBusy) return;
+                setManageBusy(true);
+                try {
+                  await onManageAction(
+                    [conversation.id],
+                    conversation.is_hidden ? "unhide" : "hide",
+                  );
+                } finally {
+                  setManageBusy(false);
+                }
+              }}
+              title={conversation.is_hidden ? t("unhideConversation") : t("hideConversation")}
+              aria-label={conversation.is_hidden ? t("unhideConversation") : t("hideConversation")}
+              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+            >
+              {conversation.is_hidden ? (
+                <>
+                  <Eye className="h-3.5 w-3.5" />
+                  <span className="hidden xl:inline">{t("unhide")}</span>
+                </>
+              ) : (
+                <>
+                  <EyeOff className="h-3.5 w-3.5" />
+                  <span className="hidden xl:inline">{t("hide")}</span>
+                </>
+              )}
+            </button>
+          )}
+
+          {/* Block / Unblock quick button */}
+          {onManageAction && (
+            conversation.is_blocked || contact?.is_blocked ? (
+              <button
+                type="button"
+                disabled={manageBusy}
+                onClick={async () => {
+                  if (manageBusy) return;
+                  setManageBusy(true);
+                  try {
+                    await onManageAction([conversation.id], "unblock");
+                  } finally {
+                    setManageBusy(false);
+                  }
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 text-xs font-medium text-emerald-400 transition-colors hover:bg-emerald-500/20 disabled:opacity-50"
+                title={t("unblockNumber")}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t("unblock")}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={manageBusy}
+                onClick={() => {
+                  setBlockReason("");
+                  setBlockDialogOpen(true);
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-rose-400 transition-colors hover:bg-rose-500/10 disabled:opacity-50"
+                title={t("blockNumber")}
+                aria-label={t("blockNumber")}
+              >
+                <Ban className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline">{t("block")}</span>
+              </button>
+            )
+          )}
+
           {/* Assign dropdown */}
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -1344,6 +1446,65 @@ export function MessageThread({
           </DropdownMenu>
         </div>
       </div>
+
+      {/* Blocked or Hidden Conversation Banner */}
+      {(conversation.is_blocked || contact?.is_blocked) ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-300">
+          <div className="flex items-center gap-2">
+            <Ban className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>{t("blockedBanner")}</span>
+          </div>
+          {onManageAction && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={manageBusy}
+              onClick={async () => {
+                setManageBusy(true);
+                try {
+                  await onManageAction([conversation.id], "unblock");
+                } finally {
+                  setManageBusy(false);
+                }
+              }}
+              className="h-7 border-emerald-500/40 bg-emerald-500/10 text-xs text-emerald-300 hover:bg-emerald-500/20"
+            >
+              {t("unblock")}
+            </Button>
+          )}
+        </div>
+      ) : conversation.is_hidden ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-300">
+          <div className="flex items-center gap-2">
+            <EyeOff className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>
+              {conversation.hidden_type === "auto"
+                ? t("autoHiddenBanner")
+                : t("manualHiddenBanner")}
+            </span>
+          </div>
+          {onManageAction && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={manageBusy}
+              onClick={async () => {
+                setManageBusy(true);
+                try {
+                  await onManageAction([conversation.id], "unhide");
+                } finally {
+                  setManageBusy(false);
+                }
+              }}
+              className="h-7 border-amber-500/40 bg-amber-500/10 text-xs text-amber-200 hover:bg-amber-500/20"
+            >
+              {t("restoreToInbox")}
+            </Button>
+          )}
+        </div>
+      ) : null}
 
       {/* Messages Area */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4">
@@ -1418,6 +1579,7 @@ export function MessageThread({
                         key={msg.id}
                         message={msg}
                         onReply={() => handleStartReply(msg)}
+                        onForward={() => setForwardingMessage(msg)}
                         onReact={(emoji) => {
                           if (emoji) void postReaction(msg.id, emoji);
                         }}
@@ -1461,37 +1623,132 @@ export function MessageThread({
       </div>
 
       {/* AI auto-reply banner — take over an active bot, or resume it
-          after a handoff. Renders nothing unless the account has
-          auto-reply configured. */}
-      <AiThreadBanner
-        conversationId={conversation.id}
-        disabled={conversation.ai_autoreply_disabled ?? false}
-        handoffSummary={conversation.ai_handoff_summary}
-        assignedAgentId={assignedAgentId}
-        currentUserId={user?.id}
-        onEventRecorded={() => setEventsVersion((v) => v + 1)}
-        onChange={(patch) => {
-          onConversationUpdate?.(conversation.id, {
-            ai_autoreply_disabled: patch.ai_autoreply_disabled,
-            handling_mode: patch.ai_autoreply_disabled ? "human" : "ai",
-            assigned_agent_id: patch.assigned_agent_id ?? undefined,
-          });
-          if ("assigned_agent_id" in patch) {
-            onAssignChange(conversation.id, patch.assigned_agent_id ?? null);
-          }
-        }}
-      />
+          after a handoff. Never shown for blocked conversations. */}
+      {!(conversation.is_blocked || contact?.is_blocked) && (
+        <AiThreadBanner
+          conversationId={conversation.id}
+          disabled={conversation.ai_autoreply_disabled ?? false}
+          handoffSummary={conversation.ai_handoff_summary}
+          assignedAgentId={assignedAgentId}
+          currentUserId={user?.id}
+          onEventRecorded={() => setEventsVersion((v) => v + 1)}
+          onChange={(patch) => {
+            onConversationUpdate?.(conversation.id, {
+              ai_autoreply_disabled: patch.ai_autoreply_disabled,
+              handling_mode: patch.ai_autoreply_disabled ? "human" : "ai",
+              assigned_agent_id: patch.assigned_agent_id ?? undefined,
+            });
+            if ("assigned_agent_id" in patch) {
+              onAssignChange(conversation.id, patch.assigned_agent_id ?? null);
+            }
+          }}
+        />
+      )}
 
       {/* Composer */}
-      <MessageComposer
-        conversationId={conversation.id}
-        sessionExpired={sessionInfo.expired}
-        onSend={handleSend}
-        onSendMedia={handleSendMedia}
-        onSendInteractive={handleSendInteractive}
-        onOpenTemplates={handleOpenTemplates}
-        replyTo={replyTo}
-        onClearReply={() => setReplyTo(null)}
+      {(conversation.is_blocked || contact?.is_blocked) ? (
+        <div className="flex items-center justify-between gap-3 border-t border-border bg-muted/40 px-4 py-3 text-xs text-muted-foreground">
+          <span className="flex items-center gap-2">
+            <Ban className="h-4 w-4 text-rose-400" />
+            {t("composerBlockedNotice")}
+          </span>
+          {onManageAction && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={manageBusy}
+              onClick={async () => {
+                setManageBusy(true);
+                try {
+                  await onManageAction([conversation.id], "unblock");
+                } finally {
+                  setManageBusy(false);
+                }
+              }}
+            >
+              {t("unblock")}
+            </Button>
+          )}
+        </div>
+      ) : (
+        <MessageComposer
+          conversationId={conversation.id}
+          sessionExpired={sessionInfo.expired}
+          onSend={handleSend}
+          onSendMedia={handleSendMedia}
+          onSendInteractive={handleSendInteractive}
+          onOpenTemplates={handleOpenTemplates}
+          replyTo={replyTo}
+          onClearReply={() => setReplyTo(null)}
+        />
+      )}
+
+      {/* Block confirmation dialog */}
+      <Dialog open={blockDialogOpen} onOpenChange={setBlockDialogOpen}>
+        <DialogContent className="max-w-md border-border bg-card">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base text-rose-400">
+              <Ban className="h-4 w-4" />
+              {t("blockConfirmTitle")}
+            </DialogTitle>
+            <DialogDescription>
+              {t("blockConfirmDescription", {
+                target: contact?.name || contact?.phone || t("unknown"),
+              })}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Input
+              value={blockReason}
+              onChange={(e) => setBlockReason(e.target.value)}
+              placeholder={t("blockReasonPlaceholder")}
+              className="text-sm"
+            />
+          </div>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setBlockDialogOpen(false)}
+              disabled={manageBusy}
+            >
+              {t("cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={manageBusy}
+              onClick={async () => {
+                if (!onManageAction) return;
+                setManageBusy(true);
+                try {
+                  await onManageAction([conversation.id], "block", {
+                    reason: blockReason.trim() || undefined,
+                  });
+                  setBlockDialogOpen(false);
+                } finally {
+                  setManageBusy(false);
+                }
+              }}
+            >
+              {t("confirmBlock")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <ForwardMessageDialog
+        open={Boolean(forwardingMessage)}
+        onOpenChange={(open) => {
+          if (!open) setForwardingMessage(null);
+        }}
+        message={forwardingMessage}
+        conversations={allConversations}
+        sourceContactName={contact?.name || contact?.phone || undefined}
+        onForwarded={(targetConversationId) => {
+          onSelectConversationById?.(targetConversationId);
+        }}
       />
 
       <TemplatePicker
