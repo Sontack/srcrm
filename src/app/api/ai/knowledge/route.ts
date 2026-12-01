@@ -33,7 +33,7 @@ export async function GET() {
       )
     }
     const visibleDocs = (data ?? []).filter(
-      (doc) => !String((doc as { category?: string }).category || '').startsWith('_ai_skill'),
+      (doc) => !String((doc as { category?: string }).category || '').startsWith('_ai_'),
     )
     return NextResponse.json({ documents: visibleDocs })
   } catch (err) {

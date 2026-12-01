@@ -48,10 +48,10 @@ export function auditKnowledgeEntries(
   documents: RawDoc[],
 ): KnowledgeAuditReport {
   const activeDocs = documents.filter(
-    (d) => !d.category?.startsWith('_ai_skill') && !d.metadata?.discontinued,
+    (d) => !d.category?.startsWith('_ai_') && !d.metadata?.discontinued,
   )
   const discontinuedDocs = documents.filter(
-    (d) => !d.category?.startsWith('_ai_skill') && Boolean(d.metadata?.discontinued),
+    (d) => !d.category?.startsWith('_ai_') && Boolean(d.metadata?.discontinued),
   )
 
   const findings: KnowledgeConflictFinding[] = []

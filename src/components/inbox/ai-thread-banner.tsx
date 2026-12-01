@@ -26,6 +26,7 @@ interface AiThreadBannerProps {
     ai_autoreply_disabled: boolean;
     assigned_agent_id?: string | null;
   }) => void;
+  onEventRecorded?: () => void;
 }
 
 /**
@@ -42,6 +43,7 @@ export function AiThreadBanner({
   assignedAgentId,
   currentUserId,
   onChange,
+  onEventRecorded,
 }: AiThreadBannerProps) {
   const t = useTranslations("Inbox.aiBanner");
   const { accountId } = useAuth();
@@ -63,16 +65,25 @@ export function AiThreadBanner({
 
   const toggle = useCallback(
     async (paused: boolean) => {
+      if (busy) return;
       setBusy(true);
+      const idempotencyKey =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random()}`;
       try {
         const res = await fetch(`/api/ai/autoreply/${conversationId}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           // "Take over" assigns the thread to the acting agent.
-          body: JSON.stringify({ paused, assign_to_me: paused }),
+          body: JSON.stringify({
+            paused,
+            assign_to_me: paused,
+            idempotency_key: idempotencyKey,
+          }),
         });
+        const j = await res.json().catch(() => ({}));
         if (!res.ok) {
-          const j = await res.json().catch(() => ({}));
           toast.error(j?.error ?? t("updateError"));
           return;
         }
@@ -85,10 +96,16 @@ export function AiThreadBanner({
               : {}
             : { assigned_agent_id: null }),
         });
+        onEventRecorded?.();
+        if (j?.duplicate || j?.alreadyPaused || j?.alreadyActive) {
+          return;
+        }
         toast.success(
           paused
-            ? "Human Takeover Activated (AI auto-reply paused)"
-            : "Returned to AI Assistant (AI auto-reply resumed)"
+            ? j?.customerNotified
+              ? "Human Takeover Activated — customer notified via WhatsApp"
+              : "Human Takeover Activated (AI auto-reply paused)"
+            : "Returned to AI Assistant (AI auto-reply resumed — no WhatsApp message sent)"
         );
       } catch {
         toast.error(t("networkError"));
@@ -96,16 +113,24 @@ export function AiThreadBanner({
         setBusy(false);
       }
     },
-    [conversationId, currentUserId, onChange, t],
+    [busy, conversationId, currentUserId, onChange, onEventRecorded, t],
   );
 
   const dismissRequest = useCallback(async () => {
+    if (busy) return;
     setBusy(true);
+    const idempotencyKey =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random()}`;
     try {
       const res = await fetch(`/api/ai/autoreply/${conversationId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dismiss_request: true }),
+        body: JSON.stringify({
+          dismiss_request: true,
+          idempotency_key: idempotencyKey,
+        }),
       });
       if (!res.ok) {
         toast.error("Failed to dismiss request");
@@ -114,13 +139,14 @@ export function AiThreadBanner({
       onChange?.({
         ai_autoreply_disabled: false,
       });
+      onEventRecorded?.();
       toast.success("Takeover request dismissed — AI Assistant remains in control");
     } catch {
       toast.error(t("networkError"));
     } finally {
       setBusy(false);
     }
-  }, [conversationId, onChange, t]);
+  }, [busy, conversationId, onChange, onEventRecorded, t]);
 
   // Account has no auto-reply → nothing to show.
   if (!autoReplyOn) return null;

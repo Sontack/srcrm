@@ -76,6 +76,8 @@ import {
   isTempMessage,
   newTempMessageId,
 } from "@/lib/inbox/optimistic-messages";
+import { isInternalCrmSystemMessage } from "@/lib/ai/intent-analyzer";
+import type { InternalConversationEvent } from "@/lib/inbox/conversation-events";
 
 const MESSAGE_PAGE_SIZE = 200;
 
@@ -247,6 +249,31 @@ export function MessageThread({
   // parent's resyncToken); the 700ms spin is just feedback so the click
   // doesn't feel like a no-op. Cleared via the timer ref on unmount.
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [takeoverBusy, setTakeoverBusy] = useState(false);
+  const [internalEvents, setInternalEvents] = useState<InternalConversationEvent[]>([]);
+  const [eventsVersion, setEventsVersion] = useState(0);
+
+  useEffect(() => {
+    const convId = conversation?.id;
+    if (!convId) {
+      setInternalEvents([]);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/ai/autoreply/${convId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && Array.isArray(data.events)) {
+          setInternalEvents(data.events as InternalConversationEvent[]);
+        }
+      })
+      .catch(() => {
+        // non-fatal
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [conversation?.id, resyncToken, eventsVersion]);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     return () => {
@@ -1141,14 +1168,26 @@ export function MessageThread({
             return (
               <button
                 type="button"
+                disabled={takeoverBusy}
                 onClick={async () => {
+                  if (takeoverBusy) return;
+                  setTakeoverBusy(true);
                   const nextPaused = isAiHandled;
+                  const idempotencyKey =
+                    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+                      ? crypto.randomUUID()
+                      : `${Date.now()}-${Math.random()}`;
                   try {
                     const res = await fetch(`/api/ai/autoreply/${conversation.id}`, {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ paused: nextPaused, assign_to_me: nextPaused }),
+                      body: JSON.stringify({
+                        paused: nextPaused,
+                        assign_to_me: nextPaused,
+                        idempotency_key: idempotencyKey,
+                      }),
                     });
+                    const j = await res.json().catch(() => ({}));
                     if (res.ok) {
                       const newAssignee = nextPaused ? user?.id ?? null : null;
                       onAssignChange(conversation.id, newAssignee);
@@ -1157,17 +1196,23 @@ export function MessageThread({
                         handling_mode: nextPaused ? "human" : "ai",
                         assigned_agent_id: newAssignee ?? undefined,
                       });
-                      toast.success(
-                        nextPaused
-                          ? "Transferred to Human Operator (AI auto-reply paused)"
-                          : "AI Handover Enabled — AI Assistant is now actively replying!"
-                      );
+                      setEventsVersion((v) => v + 1);
+                      if (!j?.duplicate && !j?.alreadyPaused && !j?.alreadyActive) {
+                        toast.success(
+                          nextPaused
+                            ? j?.customerNotified
+                              ? "Human Takeover Activated — customer notified via WhatsApp"
+                              : "Human Takeover Activated (AI auto-reply paused)"
+                            : "Returned to AI Assistant — AI auto-reply resumed silently"
+                        );
+                      }
                     } else {
-                      const j = await res.json().catch(() => ({}));
                       toast.error(j?.error || "Failed to change handling mode");
                     }
                   } catch {
                     toast.error("Failed to change handling mode");
+                  } finally {
+                    setTakeoverBusy(false);
                   }
                 }}
                 title={
@@ -1177,7 +1222,7 @@ export function MessageThread({
                     ? "AI is actively replying. Click to take over as Human Operator"
                     : "Human operator active. Click to return control to AI Assistant"
                 }
-                className="inline-flex items-center"
+                className="inline-flex items-center disabled:opacity-60"
               >
                 {conversation.ai_handoff_summary && !conversation.ai_autoreply_disabled && !assignedAgentId ? (
                   <Badge
@@ -1338,6 +1383,17 @@ export function MessageThread({
                 {/* Messages */}
                 <div className="space-y-2">
                   {group.messages.map((msg) => {
+                    // Historical internal CRM takeover notices previously saved in `messages`
+                    if (msg.content_text && isInternalCrmSystemMessage(msg.content_text)) {
+                      return (
+                        <div key={msg.id} className="my-2 flex justify-center">
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 px-3 py-1 text-[11px] text-muted-foreground">
+                            <span>{msg.content_text}</span>
+                            <span className="opacity-60">• Internal CRM Event</span>
+                          </span>
+                        </div>
+                      );
+                    }
                     const parent = msg.reply_to_message_id
                       ? messagesById.get(msg.reply_to_message_id)
                       : null;
@@ -1384,6 +1440,22 @@ export function MessageThread({
                 </div>
               </div>
             ))}
+
+            {/* Dedicated Internal CRM System Events (never sent to WhatsApp) */}
+            {internalEvents.length > 0 && (
+              <div className="space-y-1.5 pt-2">
+                {internalEvents.map((ev) => (
+                  <div key={ev.id} className="flex justify-center">
+                    <span className="inline-flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-border/70 bg-muted/70 px-3 py-1 text-[11px] text-muted-foreground">
+                      <span>{ev.summary}</span>
+                      <span className="opacity-60">
+                        • Internal CRM Event • {format(new Date(ev.createdAt), "HH:mm")}
+                      </span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1397,6 +1469,7 @@ export function MessageThread({
         handoffSummary={conversation.ai_handoff_summary}
         assignedAgentId={assignedAgentId}
         currentUserId={user?.id}
+        onEventRecorded={() => setEventsVersion((v) => v + 1)}
         onChange={(patch) => {
           onConversationUpdate?.(conversation.id, {
             ai_autoreply_disabled: patch.ai_autoreply_disabled,

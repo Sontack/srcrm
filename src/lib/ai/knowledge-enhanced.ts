@@ -50,7 +50,7 @@ export async function retrieveKnowledgeWithDetails(
               d &&
               typeof d.id === 'string' &&
               typeof d.title === 'string' &&
-              !d.category?.startsWith('_ai_skill') &&
+              !d.category?.startsWith('_ai_') &&
               !d.metadata?.discontinued,
           )
         : []

@@ -18,6 +18,7 @@ const tablesWithoutDomainData = new Set([
   "ai_keys",
   "ai_skills",
   "ai_skill_executions",
+  "conversation_events",
 ]);
 
 function accountScopedTables(): Set<string> {

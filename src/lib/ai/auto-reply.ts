@@ -5,6 +5,7 @@ import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import { executeAiSkillPipeline } from './skill-engine'
+import { recordInternalConversationEvent } from '@/lib/inbox/conversation-events'
 
 const inFlightInbounds = new Set<string>()
 import {
@@ -429,13 +430,14 @@ export async function notifyOwnerTakeoverRequested(
       })
     }
 
-    // 4. Save takeover request event to conversation messages history
-    await db.from('messages').insert({
-      conversation_id: conversationId,
-      sender_type: 'bot',
-      content_type: 'text',
-      status: 'delivered',
-      content_text: `🔔 Customer requested human assistance (${contactName}${contactPhone}). AI waiting for manual takeover approval.`,
+    // 4. Record internal CRM system event (NOT stored as a customer-facing WhatsApp message)
+    await recordInternalConversationEvent(db, {
+      accountId,
+      conversationId,
+      eventType: 'customer_requested_takeover',
+      summary: `Takeover status changed — Customer requested human assistance (${contactName}${contactPhone}). Waiting for manual Take Over approval.`,
+      customerNotified: false,
+      metadata: { contactName, contactPhone },
     })
   } catch (err) {
     console.error('[ai auto-reply] notifyOwnerTakeoverRequested failed:', err)
