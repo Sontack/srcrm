@@ -2335,6 +2335,7 @@
     "title": "Agentes de IA",
     "description": "Seu agente de IA com chave própria — configure-o e teste no playground antes que ele responda aos clientes na caixa de entrada.",
     "tabPlayground": "Playground",
+    "tabSkills": "Habilidades de IA",
     "tabSetup": "Configuração",
     "tabKnowledge": "Base de conhecimento",
     "tabUsage": "Uso",

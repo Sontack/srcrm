@@ -1,15 +1,12 @@
 import { supabaseAdmin } from './admin-client'
 import { loadAiConfig } from './config'
 import { buildConversationContext } from './context'
-import { retrieveKnowledge } from './knowledge'
-import { generateReply } from './generate'
-import { buildSystemPrompt, MAX_OUTPUT_TOKENS } from './defaults'
 import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
-import { pruneConversationContext } from './token-optimizer'
-import type { GenerateResult } from './types'
-import { executeWithFailover } from './key-manager'
+import { executeAiSkillPipeline } from './skill-engine'
+
+const inFlightInbounds = new Set<string>()
 import {
   engineSendText,
   loadAccountMetaCredentials,
@@ -139,231 +136,192 @@ export async function dispatchInboundToAiReply(
       return
     }
 
-    // Every gate has passed — we're committed to attempting a reply, so
-    // show the customer "typing…" (and mark their message read) while the
-    // retrieval + LLM round trips run. Meta clears the indicator after
-    // 25 s or when our reply lands, whichever is first, so there's
-    // nothing to undo on the handoff / no-text path. Strictly
-    // best-effort: a failed indicator must never cost us the reply.
-    if (inboundMessageId) {
-      await showTypingIndicator(db, accountId, inboundMessageId)
-    }
-
-    // Build query text combining recent context for short follow-up questions
-    // (e.g. "আর কত টাকা লাগবে?", "15", "কী লাগবে?") so follow-ups maintain context.
-    const userMessages = messages.filter((m) => m.role === 'user').map((m) => m.content.trim())
-    const latestUser = userMessages[userMessages.length - 1] || ''
-    const prevUser = userMessages[userMessages.length - 2] || ''
-    const queryForKnowledge =
-      latestUser.length <= 40 && prevUser
-        ? `${prevUser} ${latestUser}`
-        : latestUser || latestUserMessage(messages)
-
-    // Ground the reply in the account's knowledge base (best-effort).
-    const knowledge = await retrieveKnowledge(
-      db,
-      accountId,
-      config,
-      queryForKnowledge,
-    )
-
-    const systemPrompt = buildSystemPrompt({
-      userPrompt: config.systemPrompt,
-      mode: 'auto_reply',
-      knowledge,
-    })
-
-    const prunedMessages = pruneConversationContext(messages, {
-      maxTurns: 10,
-      maxTotalChars: 3500,
-    })
-
-    let generation: GenerateResult | null = null
-    let genError: unknown = null
-
-    try {
-      generation = await executeWithFailover(db, accountId, async (activeKey) => {
-        const activeConfig = {
-          ...config,
-          provider: activeKey.provider,
-          model: activeKey.model,
-          baseUrl: activeKey.baseUrl,
-          apiKey: activeKey.apiKey,
-        }
-        return await generateReply({
-          config: activeConfig,
-          systemPrompt,
-          messages: prunedMessages,
-          maxTokens: MAX_OUTPUT_TOKENS,
-          temperature: 0.3,
-        })
-      }, config)
-    } catch (failoverErr) {
-      genError = failoverErr
-      console.error('[ai auto-reply] all failover attempts failed:', failoverErr)
-    }
-
-    if (!generation || genError) {
-      // LLM failed after retry — provide a safe, polite fallback response so
-      // the customer is NEVER left on Seen with no response.
-      const userQuery = latestUserMessage(messages)
-      const isBengali =
-        /[\u0980-\u09FF]/.test(userQuery) ||
-        Boolean(config.systemPrompt && /[\u0980-\u09FF]/.test(config.systemPrompt))
-      const fallbackText = isBengali
-        ? 'ধন্যবাদ! আমরা আপনার বার্তাটি পেয়েছি। আমাদের একজন প্রতিনিধি শীঘ্রই আপনাকে উত্তর দেবেন।'
-        : 'Thank you for contacting us! We have received your message. Our team will get back to you shortly.'
-
-      try {
-        await engineSendText({
-          accountId,
-          userId: configOwnerUserId,
-          conversationId,
-          contactId,
-          text: fallbackText,
-          aiGenerated: true,
-        })
-        console.log(`[ai auto-reply] Safe fallback response delivered to conversation ${conversationId}`)
-      } catch (fallbackSendErr) {
-        console.error('[ai auto-reply] Safe fallback delivery failed:', fallbackSendErr)
-      }
-
-      await db
-        .from('conversations')
-        .update({
-          ai_handoff_summary: `AI provider error: ${(genError as Error)?.message || 'Generation failed'}`,
-        })
-        .eq('id', conversationId)
-
-      void notifyOwnerTakeoverRequested(db, {
-        accountId,
-        conversationId,
-        contactId,
-        summary: `AI provider temporary failure: ${(genError as Error)?.message || 'Generation failed'}`,
-        handoffAgentId: config.handoffAgentId,
-      })
-      return
-    }
-
-    const { text, handoff, usage } = generation
-
-    // Record token spend on the account's BYO key. Fire-and-forget so it
-    // never adds latency to the customer-facing send: `logAiUsage`
-    // swallows its own errors, so the floating promise can't reject.
-    // Logged regardless of handoff — the provider call happened either
-    // way.
-    void logAiUsage(db, {
-      accountId,
-      conversationId,
-      mode: 'auto_reply',
-      provider: config.provider,
-      model: config.model,
-      usage,
-    })
-
-    if (handoff || !text) {
-      // Customer requested human assistance or the model flagged that a human is needed.
-      // Strict Manual Takeover Rule: AI must NEVER automatically transfer a conversation
-      // to the human agent or disable auto-reply on its own.
-      // 1. Politely inform the customer that the team was notified.
-      // 2. Alert the owner with customer details and conversation link.
-      // 3. Wait for the owner's manual approval via the "Take Over" button.
-      const userQuery = latestUserMessage(messages)
-      const isBengali =
-        /[\u0980-\u09FF]/.test(userQuery) ||
-        Boolean(config.systemPrompt && /[\u0980-\u09FF]/.test(config.systemPrompt))
-
-      const waitMessage = isBengali
-        ? 'অনুগ্রহ করে কিছুক্ষণ অপেক্ষা করুন। আমাদের সাপোর্ট টিমকে জানানো হয়েছে এবং একজন প্রতিনিধি শীঘ্রই আপনাকে সহায়তা করবেন।'
-        : 'Please wait a moment. Our support team has been notified and will assist you shortly.'
-
-      try {
-        await engineSendText({
-          accountId,
-          userId: configOwnerUserId,
-          conversationId,
-          contactId,
-          text: waitMessage,
-          aiGenerated: true,
-        })
-        console.log(`[ai auto-reply] Sent takeover wait notice to conversation ${conversationId}`)
-      } catch (sendErr) {
-        console.error('[ai auto-reply] Failed to deliver takeover wait notice:', sendErr)
-      }
-
-      const summary = buildHandoffSummary({
-        messages,
-        replyCount: conv.ai_reply_count ?? 0,
-      })
-
-      // Flag takeover request on the conversation without automatically transferring control
-      await db
-        .from('conversations')
-        .update({
-          ai_handoff_summary: summary,
-        })
-        .eq('id', conversationId)
-
-      // Send instant CRM notification to the owner/admins
-      void notifyOwnerTakeoverRequested(db, {
-        accountId,
-        conversationId,
-        contactId,
-        summary,
-        handoffAgentId: config.handoffAgentId,
-      })
-      return
-    }
-
-    if (
-      inboundMessageId &&
-      (await hasNewerInbound(db, conversationId, inboundMessageId))
-    ) {
-      return
-    }
-
-    // Atomically claim a reply slot: the cap check + increment happen in
-    // one UPDATE, so concurrent inbounds can never overshoot the cap. If
-    // another inbound just took the last slot, `claimed` is false and we
-    // skip the send. (We consume a slot slightly before the send lands —
-    // fail-safe: under-reply rather than over-reply.)
-    const { data: claimed, error: claimErr } = await db.rpc(
-      'claim_ai_reply_slot',
-      {
-        conversation_id: conversationId,
-        max_replies: config.autoReplyMaxPerConversation,
-      },
-    )
-    if (claimErr) {
-      console.error('[ai auto-reply] claim_ai_reply_slot failed, attempting fallback direct update:', claimErr)
-      const { data: directUpd, error: directErr } = await db
-        .from('conversations')
-        .update({
-          ai_reply_count: (conv.ai_reply_count ?? 0) + 1,
-        })
-        .eq('id', conversationId)
-        .select('id')
-      if (directErr || !directUpd || directUpd.length === 0) {
-        console.error('[ai auto-reply] fallback direct update also failed:', directErr)
+    // Prevent concurrent duplicate runs for the exact same inboundMessageId
+    const flightKey = inboundMessageId ? `${conversationId}:${inboundMessageId}` : null
+    if (flightKey) {
+      if (inFlightInbounds.has(flightKey)) {
+        console.log(`[ai auto-reply] Concurrent inbound trigger skipped (${inboundMessageId})`)
         return
       }
-    } else if (claimed !== true) {
-      console.log(`[ai auto-reply] Slot not claimed (claimed: ${claimed}) for conversation ${conversationId}`)
-      return
+      inFlightInbounds.add(flightKey)
     }
 
     try {
-      const sendRes = await engineSendText({
+      // Every gate has passed — we're committed to evaluating skills & reply.
+      // Show "typing…" while the retrieval + LLM round trips run.
+      if (inboundMessageId) {
+        await showTypingIndicator(db, accountId, inboundMessageId)
+      }
+
+      const pipeline = await executeAiSkillPipeline({
+        db,
         accountId,
-        userId: configOwnerUserId,
+        config,
+        messages,
+        mode: 'auto_reply',
+        source: 'auto_reply',
         conversationId,
-        contactId,
-        text,
-        aiGenerated: true,
+        inboundMessageId: inboundMessageId ?? null,
       })
-      console.log(`[ai auto-reply] Successfully replied to conversation ${conversationId} for contact ${contactId} (whatsapp_message_id: ${sendRes.whatsapp_message_id})`)
-    } catch (sendErr) {
-      console.error('[ai auto-reply] engineSendText delivery failed:', sendErr)
+
+      if (pipeline.error) {
+        // LLM failed after retry — provide a safe, polite fallback response so
+        // the customer is NEVER left on Seen with no response.
+        const userQuery = latestUserMessage(messages)
+        const isBengali =
+          /[\u0980-\u09FF]/.test(userQuery) ||
+          Boolean(config.systemPrompt && /[\u0980-\u09FF]/.test(config.systemPrompt))
+        const fallbackText = isBengali
+          ? 'ধন্যবাদ! আমরা আপনার বার্তাটি পেয়েছি। আমাদের একজন প্রতিনিধি শীঘ্রই আপনাকে উত্তর দেবেন।'
+          : 'Thank you for contacting us! We have received your message. Our team will get back to you shortly.'
+
+        try {
+          await engineSendText({
+            accountId,
+            userId: configOwnerUserId,
+            conversationId,
+            contactId,
+            text: fallbackText,
+            aiGenerated: true,
+          })
+          console.log(`[ai auto-reply] Safe fallback response delivered to conversation ${conversationId}`)
+        } catch (fallbackSendErr) {
+          console.error('[ai auto-reply] Safe fallback delivery failed:', fallbackSendErr)
+        }
+
+        await db
+          .from('conversations')
+          .update({
+            ai_handoff_summary: `AI provider error: ${(pipeline.error as Error)?.message || 'Generation failed'}`,
+          })
+          .eq('id', conversationId)
+
+        void notifyOwnerTakeoverRequested(db, {
+          accountId,
+          conversationId,
+          contactId,
+          summary: `AI provider temporary failure: ${(pipeline.error as Error)?.message || 'Generation failed'}`,
+          handoffAgentId: config.handoffAgentId,
+        })
+        return
+      }
+
+      // Record token spend on the account's BYO key (if any LLM call ran).
+      if (pipeline.trace.usage) {
+        void logAiUsage(db, {
+          accountId,
+          conversationId,
+          mode: 'auto_reply',
+          provider: config.provider,
+          model: config.model,
+          usage: pipeline.trace.usage,
+        })
+      }
+
+      // Conversation ended / duplicate / unsupported event suppressed intentionally
+      if (!pipeline.shouldReply && !pipeline.handoff) {
+        console.log(
+          `[ai auto-reply] Suppressed reply for conversation ${conversationId} (outcome: ${pipeline.trace.outcome})`,
+        )
+        return
+      }
+
+      const text = pipeline.replyText
+      const handoff = pipeline.handoff
+
+      if (handoff || !text) {
+        const userQuery = latestUserMessage(messages)
+        const isBengali =
+          /[\u0980-\u09FF]/.test(userQuery) ||
+          Boolean(config.systemPrompt && /[\u0980-\u09FF]/.test(config.systemPrompt))
+
+        const waitMessage = isBengali
+          ? 'অনুগ্রহ করে কিছুক্ষণ অপেক্ষা করুন। আমাদের সাপোর্ট টিমকে জানানো হয়েছে এবং একজন প্রতিনিধি শীঘ্রই আপনাকে সহায়তা করবেন।'
+          : 'Please wait a moment. Our support team has been notified and will assist you shortly.'
+
+        try {
+          await engineSendText({
+            accountId,
+            userId: configOwnerUserId,
+            conversationId,
+            contactId,
+            text: waitMessage,
+            aiGenerated: true,
+          })
+          console.log(`[ai auto-reply] Sent takeover wait notice to conversation ${conversationId}`)
+        } catch (sendErr) {
+          console.error('[ai auto-reply] Failed to deliver takeover wait notice:', sendErr)
+        }
+
+        const summary = buildHandoffSummary({
+          messages,
+          replyCount: conv.ai_reply_count ?? 0,
+        })
+
+        await db
+          .from('conversations')
+          .update({
+            ai_handoff_summary: summary,
+          })
+          .eq('id', conversationId)
+
+        void notifyOwnerTakeoverRequested(db, {
+          accountId,
+          conversationId,
+          contactId,
+          summary,
+          handoffAgentId: config.handoffAgentId,
+        })
+        return
+      }
+
+      if (
+        inboundMessageId &&
+        (await hasNewerInbound(db, conversationId, inboundMessageId))
+      ) {
+        return
+      }
+
+      const { data: claimed, error: claimErr } = await db.rpc(
+        'claim_ai_reply_slot',
+        {
+          conversation_id: conversationId,
+          max_replies: config.autoReplyMaxPerConversation,
+        },
+      )
+      if (claimErr) {
+        console.error('[ai auto-reply] claim_ai_reply_slot failed, attempting fallback direct update:', claimErr)
+        const { data: directUpd, error: directErr } = await db
+          .from('conversations')
+          .update({
+            ai_reply_count: (conv.ai_reply_count ?? 0) + 1,
+          })
+          .eq('id', conversationId)
+          .select('id')
+        if (directErr || !directUpd || directUpd.length === 0) {
+          console.error('[ai auto-reply] fallback direct update also failed:', directErr)
+          return
+        }
+      } else if (claimed !== true) {
+        console.log(`[ai auto-reply] Slot not claimed (claimed: ${claimed}) for conversation ${conversationId}`)
+        return
+      }
+
+      try {
+        const sendRes = await engineSendText({
+          accountId,
+          userId: configOwnerUserId,
+          conversationId,
+          contactId,
+          text,
+          aiGenerated: true,
+        })
+        console.log(`[ai auto-reply] Successfully replied to conversation ${conversationId} for contact ${contactId} (whatsapp_message_id: ${sendRes.whatsapp_message_id})`)
+      } catch (sendErr) {
+        console.error('[ai auto-reply] engineSendText delivery failed:', sendErr)
+      }
+    } finally {
+      if (flightKey) inFlightInbounds.delete(flightKey)
     }
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err)

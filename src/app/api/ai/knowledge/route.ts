@@ -32,7 +32,10 @@ export async function GET() {
         { status: 500 },
       )
     }
-    return NextResponse.json({ documents: data ?? [] })
+    const visibleDocs = (data ?? []).filter(
+      (doc) => !String((doc as { category?: string }).category || '').startsWith('_ai_skill'),
+    )
+    return NextResponse.json({ documents: visibleDocs })
   } catch (err) {
     return toErrorResponse(err)
   }

@@ -3,11 +3,7 @@ import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { loadAiConfig } from '@/lib/ai/config'
 import { buildConversationContext } from '@/lib/ai/context'
-import { retrieveKnowledge } from '@/lib/ai/knowledge'
-import { generateReply } from '@/lib/ai/generate'
-import { executeWithFailover } from '@/lib/ai/key-manager'
-import { buildSystemPrompt } from '@/lib/ai/defaults'
-import { latestUserMessage } from '@/lib/ai/query'
+import { executeAiSkillPipeline } from '@/lib/ai/skill-engine'
 import { logAiUsage } from '@/lib/ai/usage'
 import { supabaseAdmin } from '@/lib/ai/admin-client'
 import { AiError } from '@/lib/ai/types'
@@ -93,31 +89,22 @@ export async function POST(request: Request) {
       )
     }
 
-    // Ground the draft in the account's knowledge base (best-effort —
-    // returns [] when there's no KB or retrieval fails).
-    const knowledge = await retrieveKnowledge(
-      supabase,
+    const pipeline = await executeAiSkillPipeline({
+      db: supabase,
       accountId,
       config,
-      latestUserMessage(messages),
-    )
-
-    const systemPrompt = buildSystemPrompt({
-      userPrompt: config.systemPrompt,
+      messages,
       mode: 'draft',
-      knowledge,
+      source: 'draft',
+      conversationId,
     })
 
-    const { text, usage } = await executeWithFailover(supabase, accountId, async (activeKey) => {
-      const activeConfig = {
-        ...config,
-        provider: activeKey.provider,
-        model: activeKey.model,
-        baseUrl: activeKey.baseUrl,
-        apiKey: activeKey.apiKey,
-      }
-      return await generateReply({ config: activeConfig, systemPrompt, messages })
-    }, config)
+    if (pipeline.error) {
+      throw pipeline.error
+    }
+
+    const text = pipeline.replyText
+    const usage = pipeline.trace.usage
 
     // Record spend on the account's BYO key. Best-effort + via the
     // service role (the log has no `authenticated` INSERT policy). This

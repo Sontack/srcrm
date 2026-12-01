@@ -2,16 +2,17 @@
 
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { Bot, Sparkles, Settings2, BarChart3, BookOpen } from 'lucide-react';
+import { Bot, Sparkles, Settings2, BarChart3, BookOpen, Cpu } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { AiPlayground } from '@/components/agents/ai-playground';
+import { AiSkillsBuilder } from '@/components/agents/ai-skills-builder';
 import { AiUsageCard } from '@/components/agents/ai-usage';
 import { AiConfig } from '@/components/settings/ai-config';
 import { AiKnowledgeCard } from '@/components/settings/ai-knowledge';
 import { useAuth } from '@/hooks/use-auth';
 import { canEditSettings } from '@/lib/auth/roles';
 
-type Tab = 'playground' | 'setup' | 'knowledge' | 'usage';
+type Tab = 'playground' | 'skills' | 'setup' | 'knowledge' | 'usage';
 
 export default function AgentsPage() {
   const t = useTranslations('Agents');
@@ -62,6 +63,9 @@ export default function AgentsPage() {
             <TabsTrigger value="playground">
               <Sparkles className="mr-1.5 h-4 w-4" /> {t('tabPlayground')}
             </TabsTrigger>
+            <TabsTrigger value="skills">
+              <Cpu className="mr-1.5 h-4 w-4" /> {t('tabSkills')}
+            </TabsTrigger>
             <TabsTrigger value="setup">
               <Settings2 className="mr-1.5 h-4 w-4" /> {t('tabSetup')}
             </TabsTrigger>
@@ -77,6 +81,10 @@ export default function AgentsPage() {
 
           <TabsContent value="playground" className="mt-4">
             <AiPlayground onGoToSetup={() => setTab('setup')} />
+          </TabsContent>
+
+          <TabsContent value="skills" className="mt-4">
+            <AiSkillsBuilder canEdit={canEdit} />
           </TabsContent>
 
           <TabsContent value="setup" className="mt-4">

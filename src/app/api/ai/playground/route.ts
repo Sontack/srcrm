@@ -2,11 +2,7 @@ import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { loadAiConfig } from '@/lib/ai/config'
-import { retrieveKnowledge } from '@/lib/ai/knowledge'
-import { generateReply } from '@/lib/ai/generate'
-import { executeWithFailover } from '@/lib/ai/key-manager'
-import { buildSystemPrompt } from '@/lib/ai/defaults'
-import { latestUserMessage } from '@/lib/ai/query'
+import { executeAiSkillPipeline } from '@/lib/ai/skill-engine'
 import { AiError, type ChatMessage } from '@/lib/ai/types'
 import { getT } from '@/lib/i18n/translate'
 
@@ -19,11 +15,10 @@ const MAX_TURNS = 20
  * POST /api/ai/playground  (agent+)
  *
  * Test-chat with the account's agent WITHOUT touching WhatsApp. Runs the
- * exact same path the auto-reply bot uses — knowledge-base retrieval +
- * `auto_reply` system prompt + the configured provider — so what you see
- * here is what a real customer would get. Reads the config even when the
- * master switch is off (requireActive:false) so you can try it before
- * going live. Stateless: the client sends the running transcript each turn.
+ * exact same Skill Execution Engine path as the live auto-reply bot —
+ * intent detection, active skills, enhanced KB retrieval, conflict
+ * resolution, duplicate/closing control, and handoff detection — and
+ * returns the execution trace alongside `{ reply, handoff }`.
  */
 export async function POST(request: Request) {
   try {
@@ -76,29 +71,26 @@ export async function POST(request: Request) {
       )
     }
 
-    const knowledge = await retrieveKnowledge(
-      supabase,
+    const pipeline = await executeAiSkillPipeline({
+      db: supabase,
       accountId,
       config,
-      latestUserMessage(messages),
-    )
-    const systemPrompt = buildSystemPrompt({
-      userPrompt: config.systemPrompt,
+      messages,
       mode: 'auto_reply',
-      knowledge,
+      source: 'playground',
     })
 
-    const { text, handoff } = await executeWithFailover(supabase, accountId, async (activeKey) => {
-      const activeConfig = {
-        ...config,
-        provider: activeKey.provider,
-        model: activeKey.model,
-        baseUrl: activeKey.baseUrl,
-        apiKey: activeKey.apiKey,
-      }
-      return await generateReply({ config: activeConfig, systemPrompt, messages })
-    }, config)
-    return NextResponse.json({ reply: text, handoff })
+    if (pipeline.error) {
+      throw pipeline.error
+    }
+
+    return NextResponse.json({
+      reply: pipeline.replyText,
+      handoff: pipeline.handoff,
+      suppressed: !pipeline.shouldReply && !pipeline.handoff,
+      suppressedReason: pipeline.trace.suppressedReason ?? null,
+      trace: pipeline.trace,
+    })
   } catch (err) {
     if (err instanceof AiError) {
       return NextResponse.json(

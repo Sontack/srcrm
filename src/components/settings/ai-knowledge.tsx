@@ -10,10 +10,13 @@ import {
   RefreshCw,
   BookOpen,
   FileSpreadsheet,
-  Upload,
-  Layers,
   Search,
+  AlertTriangle,
+  Info,
+  ShieldCheck,
 } from 'lucide-react';
+import { Switch } from '@/components/ui/switch';
+import type { KnowledgeAuditReport } from '@/lib/ai/kb-audit';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -91,8 +94,13 @@ export function AiKnowledgeCard({
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<string>('general');
   const [content, setContent] = useState('');
+  const [isDiscontinued, setIsDiscontinued] = useState(false);
   const [saving, setSaving] = useState(false);
   const [reindexing, setReindexing] = useState(false);
+
+  // Knowledge Audit & Conflict Review State
+  const [auditReport, setAuditReport] = useState<KnowledgeAuditReport | null>(null);
+  const [showAuditDetails, setShowAuditDetails] = useState(false);
 
   // Excel Upload State
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -100,6 +108,18 @@ export function AiKnowledgeCard({
 
   const loadedAccountIdRef = useRef<string | null>(null);
   const t = useTranslations('Settings.aiKnowledge');
+
+  const fetchAudit = useCallback(async () => {
+    try {
+      const res = await fetch('/api/ai/knowledge/audit');
+      const data = await res.json();
+      if (res.ok && data && Array.isArray(data.findings)) {
+        setAuditReport(data as KnowledgeAuditReport);
+      }
+    } catch {
+      // non-fatal
+    }
+  }, []);
 
   const fetchDocs = useCallback(async () => {
     setLoading(true);
@@ -113,7 +133,8 @@ export function AiKnowledgeCard({
     } finally {
       setLoading(false);
     }
-  }, []);
+    void fetchAudit();
+  }, [fetchAudit, t]);
 
   useEffect(() => {
     if (!accountId || loadedAccountIdRef.current === accountId) return;
@@ -126,6 +147,7 @@ export function AiKnowledgeCard({
     setTitle('');
     setCategory(cat === 'all' ? 'general' : cat);
     setContent('');
+    setIsDiscontinued(false);
     setDialogOpen(true);
   };
 
@@ -141,6 +163,7 @@ export function AiKnowledgeCard({
       setTitle(data.title ?? '');
       setCategory(data.category ?? 'general');
       setContent(data.content ?? '');
+      setIsDiscontinued(Boolean(data.metadata?.discontinued));
       setDialogOpen(true);
     } catch {
       toast.error(t('openFailed'));
@@ -155,6 +178,8 @@ export function AiKnowledgeCard({
     setSaving(true);
     try {
       const isNew = !editingId;
+      const existingMeta =
+        editingId ? (docs.find((d) => d.id === editingId)?.metadata ?? {}) : {};
       const res = await fetch(
         isNew ? '/api/ai/knowledge' : `/api/ai/knowledge/${editingId}`,
         {
@@ -164,6 +189,10 @@ export function AiKnowledgeCard({
             title: title.trim(),
             category,
             content: content.trim(),
+            metadata: {
+              ...existingMeta,
+              discontinued: isDiscontinued,
+            },
           }),
         },
       );
@@ -322,6 +351,79 @@ export function AiKnowledgeCard({
       </CardHeader>
 
       <CardContent className="space-y-4">
+        {/* Knowledge Base Health & Conflict Review Banner */}
+        {auditReport && auditReport.findings.length > 0 && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5 text-xs space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-semibold text-amber-400">
+                {auditReport.findings.some((f) => f.severity === 'conflict') ? (
+                  <AlertTriangle className="size-4 shrink-0" />
+                ) : (
+                  <ShieldCheck className="size-4 shrink-0 text-emerald-400" />
+                )}
+                <span>
+                  Knowledge Base Audit: {auditReport.findings.length} review item(s) detected
+                  {auditReport.discontinuedCount > 0
+                    ? ` • ${auditReport.discontinuedCount} discontinued entry ignored`
+                    : ''}
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => setShowAuditDetails((v) => !v)}
+              >
+                {showAuditDetails ? 'Hide Review' : 'Review Conflicts & Categories'}
+              </Button>
+            </div>
+
+            {showAuditDetails && (
+              <div className="space-y-2 pt-1">
+                {auditReport.findings.map((finding) => (
+                  <div
+                    key={finding.id}
+                    className={`flex flex-col sm:flex-row sm:items-start justify-between gap-2 rounded-lg border p-2.5 ${
+                      finding.severity === 'conflict'
+                        ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+                        : finding.severity === 'warning'
+                          ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                          : 'border-border bg-background/60 text-muted-foreground'
+                    }`}
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                        {finding.severity === 'info' ? (
+                          <Info className="size-3.5 text-sky-400 shrink-0" />
+                        ) : (
+                          <AlertTriangle className="size-3.5 text-amber-400 shrink-0" />
+                        )}
+                        {finding.title}
+                      </div>
+                      <p className="text-[11px] leading-relaxed">{finding.description}</p>
+                      <p className="text-[10px] opacity-80">
+                        Recommendation: {finding.recommendation}
+                      </p>
+                    </div>
+                    {canEdit && finding.documentId && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 shrink-0 text-[11px]"
+                        onClick={() => void openEdit(finding.documentId!)}
+                      >
+                        Edit Entry
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Category Filter Tabs */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 pb-3">
           <div className="flex flex-wrap gap-1">
@@ -334,6 +436,8 @@ export function AiKnowledgeCard({
                 'service',
                 'rule',
                 'timing',
+                'general',
+                'custom',
               ] as KnowledgeCategory[]
             ).map((cat) => {
               const cfg = CATEGORY_CONFIG[cat];
@@ -406,6 +510,14 @@ export function AiKnowledgeCard({
                       >
                         {catCfg.label}
                       </Badge>
+                      {Boolean(doc.metadata?.discontinued) && (
+                        <Badge
+                          variant="outline"
+                          className="border-rose-500/30 bg-rose-500/10 text-rose-400 text-[10px]"
+                        >
+                          Discontinued (Ignored by AI)
+                        </Badge>
+                      )}
                     </div>
                     <p className="text-[11px] text-muted-foreground">
                       Updated {new Date(doc.updated_at).toLocaleDateString()} at{' '}
@@ -506,6 +618,16 @@ export function AiKnowledgeCard({
               <span className="text-[10px] text-muted-foreground">
                 Tip: When detailing prices or documents, use clear headers (e.g. Service: PAN Card, Price: ₹150, Documents: Aadhaar Card).
               </span>
+            </div>
+
+            <div className="flex items-center justify-between rounded-lg border border-border p-3">
+              <div>
+                <Label className="text-xs font-medium">Mark as Discontinued / Outdated</Label>
+                <p className="text-[11px] text-muted-foreground">
+                  Keeps this record preserved in history, while preventing the AI from using it in live answers.
+                </p>
+              </div>
+              <Switch checked={isDiscontinued} onCheckedChange={setIsDiscontinued} />
             </div>
           </div>
 

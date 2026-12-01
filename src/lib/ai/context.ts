@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ChatMessage } from './types'
 import { aiContextMessageLimit } from './defaults'
+import { isInternalCrmSystemMessage } from './intent-analyzer'
 
 interface DbMessage {
   sender_type: 'customer' | 'agent' | 'bot'
@@ -33,7 +34,7 @@ export async function buildConversationContext(
 
   const rows = ((data ?? []) as DbMessage[]).reverse()
   return rows
-    .filter((m) => m.content_text && m.content_text.trim())
+    .filter((m) => m.content_text && m.content_text.trim() && !isInternalCrmSystemMessage(m.content_text))
     .map((m) => ({
       role: m.sender_type === 'customer' ? 'user' : 'assistant',
       content: m.content_text!.trim(),

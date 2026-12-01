@@ -22,6 +22,7 @@ import {
   Check,
   AlertTriangle,
   AlertCircle,
+  Cpu,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { canEditSettings } from '@/lib/auth/roles';
@@ -47,6 +48,7 @@ import {
 } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { AiKnowledgeCard } from './ai-knowledge';
+import { AiSkillsBuilder } from '@/components/agents/ai-skills-builder';
 import type { AiProvider } from '@/lib/ai/types';
 import type { AccountMember } from '@/types';
 import { fetchAccountMembers, memberLabel } from '@/lib/account/members';
@@ -62,8 +64,8 @@ export function AiConfig() {
   const canEdit = accountRole ? canEditSettings(accountRole) : false;
   const t = useTranslations('Settings.aiConfig');
 
-  // Main UI Mode: 'smart' (AI Keys & Automation) vs 'advanced' (System Prompt & Manual)
-  const [setupMode, setSetupMode] = useState<'smart' | 'advanced'>('smart');
+  // Main UI Mode: 'smart' (AI Keys & Automation) vs 'skills' (AI Skills Builder) vs 'advanced' (Global Business Rules)
+  const [setupMode, setSetupMode] = useState<'smart' | 'skills' | 'advanced'>('smart');
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -891,15 +893,19 @@ export function AiConfig() {
       </div>
 
       {/* Mode Switcher Tabs */}
-      <Tabs value={setupMode} onValueChange={(v) => setSetupMode(v as 'smart' | 'advanced')}>
+      <Tabs value={setupMode} onValueChange={(v) => setSetupMode(v as 'smart' | 'skills' | 'advanced')}>
         <TabsList className="bg-card border border-border p-1">
           <TabsTrigger value="smart" className="gap-2">
             <Zap className="w-4 h-4 text-primary" />
             AI Keys &amp; Automation
           </TabsTrigger>
+          <TabsTrigger value="skills" className="gap-2">
+            <Cpu className="w-4 h-4 text-primary" />
+            AI Skills Builder
+          </TabsTrigger>
           <TabsTrigger value="advanced" className="gap-2">
             <Sliders className="w-4 h-4" />
-            System Prompt &amp; Advanced
+            Global Business Rules &amp; Advanced
           </TabsTrigger>
         </TabsList>
 
@@ -1597,7 +1603,12 @@ export function AiConfig() {
           </Card>
         </TabsContent>
 
-        {/* TAB 2: SYSTEM PROMPT & ADVANCED CONTROLS */}
+        {/* TAB 2: DYNAMIC AI SKILLS BUILDER */}
+        <TabsContent value="skills" className="space-y-6 mt-4">
+          <AiSkillsBuilder canEdit={canEdit} />
+        </TabsContent>
+
+        {/* TAB 3: GLOBAL BUSINESS RULES & ADVANCED CONTROLS */}
         <TabsContent value="advanced" className="space-y-6 mt-4">
           <Card>
             <CardHeader>

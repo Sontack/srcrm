@@ -55,8 +55,21 @@ export function buildSystemPrompt(args: {
   mode: 'draft' | 'auto_reply'
   /** Knowledge-base excerpts retrieved for the current question. */
   knowledge?: string[]
+  /** Dynamic AI Skills formatted by the Skill Execution Engine. */
+  skillsPromptSection?: string
+  /** Real-time contextual / intent guidance from conversation analysis. */
+  contextHints?: string[]
+  /** Explicit conflict resolutions overriding stale rules in older KB docs. */
+  conflictResolutions?: string[]
 }): string {
-  const { userPrompt, mode, knowledge } = args
+  const {
+    userPrompt,
+    mode,
+    knowledge,
+    skillsPromptSection,
+    contextHints,
+    conflictResolutions,
+  } = args
   const parts: string[] = [
     'You are an intelligent customer support assistant for a business using WhatsApp CRM. ' +
       'Write the next reply the business should send to the customer.',
@@ -72,7 +85,7 @@ export function buildSystemPrompt(args: {
 
   if (mode === 'auto_reply') {
     parts.push(
-      `You are replying automatically. If the customer explicitly demands to speak directly with a human agent, reply with exactly ${HANDOFF_SENTINEL} and nothing else so a human agent can be notified. For all normal customer questions, greetings, service inquiries, menu choices, and follow-ups, directly provide the accurate, helpful answer based on the Business Instructions and Knowledge Base.`,
+      `You are replying automatically. If the customer explicitly demands to speak directly with a human agent, reply with exactly ${HANDOFF_SENTINEL} and nothing else so a human agent can be notified. For all normal customer questions, greetings, service inquiries, contextual replies, and follow-ups, directly provide an accurate, helpful answer based on the Active Skills, Business Instructions, and Knowledge Base.`,
     )
   }
 
@@ -80,11 +93,29 @@ export function buildSystemPrompt(args: {
     parts.push(`Business Instructions & Rules (Top Priority):\n${userPrompt.trim()}`)
   }
 
+  if (skillsPromptSection && skillsPromptSection.trim()) {
+    parts.push(skillsPromptSection.trim())
+  }
+
+  if (conflictResolutions && conflictResolutions.length > 0) {
+    parts.push(
+      'Priority Conflict Resolutions (ALWAYS enforce these over older conflicting phrasing in documents):\n' +
+        conflictResolutions.map((r) => `- ${r}`).join('\n'),
+    )
+  }
+
+  if (contextHints && contextHints.length > 0) {
+    parts.push(
+      'Current Turn Context & Intent Signals:\n' +
+        contextHints.map((h) => `- ${h}`).join('\n'),
+    )
+  }
+
   if (knowledge && knowledge.length > 0) {
     parts.push(
       'Knowledge Base & Business Information (Verified Source):\n' +
         'Search these verified excerpts for exact services, required documents, timings, owner information, and policies. ' +
-        'Treat them as authoritative factual reference. If a specific pricing or policy detail is not covered, do not guess — politely inform that the detail will be confirmed by our team.\n\n' +
+        'Treat them as authoritative factual reference. If a specific pricing or policy detail is not covered, do not guess — politely inform that the detail will be confirmed by our team or at our shop.\n\n' +
         knowledge.map((k, i) => `[${i + 1}] ${k.trim()}`).join('\n\n---\n\n'),
     )
   }
