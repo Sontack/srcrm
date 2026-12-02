@@ -376,7 +376,7 @@ export function ConversationList({
   const selectedIdArray = Array.from(selectedIds);
 
   return (
-    <div className="flex h-full w-full flex-col border-r border-border bg-card lg:w-96">
+    <div className="flex h-full w-full flex-col border-r border-border bg-card lg:w-80 xl:w-[21rem] 2xl:w-96">
       {/* Top Status Filter Tabs + Search + Secondary Filters */}
       <div className="space-y-2.5 border-b border-border p-3">
         {/* Primary WhatsApp Business Status Tabs (Open -> Pending -> Closed -> Hidden -> Blocked) */}
@@ -397,7 +397,7 @@ export function ConversationList({
                 aria-selected={isActiveTab}
                 onClick={() => setFilter(tab.value)}
                 className={cn(
-                  "flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 py-1.5 text-[11px] font-medium transition-colors",
+                  "flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1.5 text-[10px] xl:text-[11px] font-medium transition-colors",
                   isActiveTab
                     ? tab.value === "blocked"
                       ? "border-rose-500 bg-rose-500/20 text-rose-200 ring-1 ring-rose-500/40"

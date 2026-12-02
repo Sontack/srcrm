@@ -456,12 +456,12 @@ export function StartNewChatDialog({
           </div>
 
           {targetMode === "new_phone" ? (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5 sm:col-span-1">
+            <div className="space-y-3">
+              <div className="space-y-1.5">
                 <Label htmlFor="start-chat-phone" className="text-xs">
                   {t("phoneLabel")}
                 </Label>
-                <div className="flex gap-1.5">
+                <div className="flex gap-2">
                   <select
                     aria-label="Country code prefix"
                     onChange={(e) => {
@@ -473,7 +473,7 @@ export function StartNewChatDialog({
                         setPhoneInput(`${code}${phoneInput.trim()}`);
                       }
                     }}
-                    className="w-24 rounded-md border border-border bg-background px-1.5 text-xs text-foreground"
+                    className="w-28 shrink-0 rounded-md border border-border bg-background px-2 text-xs text-foreground"
                     defaultValue=""
                   >
                     <option value="">{t("codePrefix")}</option>
@@ -488,14 +488,14 @@ export function StartNewChatDialog({
                     value={phoneInput}
                     onChange={(e) => setPhoneInput(e.target.value)}
                     placeholder="+919876543210"
-                    className="text-sm"
+                    className="flex-1 text-sm"
                   />
                 </div>
                 {phoneInput.trim().length > 0 && !localPhoneParsed && (
                   <p className="text-[11px] text-rose-400">{t("invalidPhoneHint")}</p>
                 )}
               </div>
-              <div className="space-y-1.5 sm:col-span-1">
+              <div className="space-y-1.5">
                 <Label htmlFor="start-chat-name" className="text-xs">
                   {t("customerNameLabel")}
                 </Label>

@@ -664,66 +664,59 @@ function InboxPageInner() {
         void fetchBlockedNumbers();
       }
 
-      // Synchronize open activeConversation immediately
-      if (activeConversation && conversationIds.includes(activeConversation.id)) {
+      const idSet = new Set(conversationIds);
+      const applyConvPatch = (c: Conversation): Conversation => {
+        if (!idSet.has(c.id)) return c;
         if (action === "hide") {
-          setActiveConversation((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  is_hidden: true,
-                  hidden_type: "manual",
-                  pre_hide_status: prev.pre_hide_status ?? prev.status,
-                }
-              : prev,
-          );
-        } else if (action === "unhide") {
-          setActiveConversation((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  is_hidden: false,
-                  hidden_type: null,
-                  status: opts?.status ?? prev.pre_hide_status ?? prev.status,
-                  pre_hide_status: null,
-                }
-              : prev,
-          );
-        } else if (action === "block") {
-          setActiveConversation((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  is_blocked: true,
-                  is_hidden: false,
-                  ai_autoreply_disabled: true,
-                  handling_mode: "human",
-                }
-              : prev,
-          );
-        } else if (action === "unblock") {
-          setActiveConversation((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  is_blocked: false,
-                  is_hidden: false,
-                  status: "open",
-                }
-              : prev,
-          );
-        } else if (action === "set_status" && opts?.status) {
-          setActiveConversation((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  status: opts.status!,
-                  is_hidden: false,
-                  hidden_type: null,
-                }
-              : prev,
-          );
+          return {
+            ...c,
+            is_hidden: true,
+            hidden_type: "manual",
+            pre_hide_status: c.pre_hide_status ?? c.status,
+          };
         }
+        if (action === "unhide") {
+          return {
+            ...c,
+            is_hidden: false,
+            hidden_type: null,
+            status: opts?.status ?? c.pre_hide_status ?? c.status,
+            pre_hide_status: null,
+          };
+        }
+        if (action === "block") {
+          return {
+            ...c,
+            is_blocked: true,
+            is_hidden: false,
+            ai_autoreply_disabled: true,
+            handling_mode: "human",
+          };
+        }
+        if (action === "unblock") {
+          return {
+            ...c,
+            is_blocked: false,
+            is_hidden: false,
+            status: "open",
+          };
+        }
+        if (action === "set_status" && opts?.status) {
+          return {
+            ...c,
+            status: opts.status,
+            is_hidden: false,
+            hidden_type: null,
+          };
+        }
+        return c;
+      };
+
+      setConversations((prev) => prev.map(applyConvPatch));
+
+      // Synchronize open activeConversation immediately
+      if (activeConversation && idSet.has(activeConversation.id)) {
+        setActiveConversation((prev) => (prev ? applyConvPatch(prev) : prev));
       }
     },
     [activeConversation, fetchBlockedNumbers, t],

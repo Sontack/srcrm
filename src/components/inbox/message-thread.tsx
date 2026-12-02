@@ -1101,10 +1101,10 @@ export function MessageThread({
     // root shrink lets the bubbles' break-words / max-w caps apply.
     // Issue #257.
     <div className={cn("flex min-w-0 flex-1 flex-col", DOODLE_BG_CLASSES)}>
-      {/* Header — solid card surface sits on top of the doodle so the
-          name/avatar/dropdowns stay legible. */}
-      <div className="flex items-center justify-between gap-2 border-b border-border bg-card px-3 py-3 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+      {/* Header — responsive wrapping prevents badge/action collisions at
+          1280px laptop widths when both list and contact sidebar are open. */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2.5 sm:px-4">
+        <div className="flex min-w-0 flex-1 basis-40 items-center gap-2 sm:gap-2.5">
           {/* Back-to-list button — mobile only. Hidden on lg+ where the
               conversation list is always visible next to the thread. */}
           {onBack && (
@@ -1112,26 +1112,25 @@ export function MessageThread({
               type="button"
               onClick={onBack}
               aria-label={t("backToConversations")}
-              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground lg:hidden"
+              className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground lg:hidden"
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
           )}
-          <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground">
+          <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground">
             {displayName.charAt(0).toUpperCase()}
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <h2 className="truncate text-sm font-semibold text-foreground">{displayName}</h2>
             <p className="truncate text-xs text-muted-foreground">
               {contactHandle(contact)}
             </p>
           </div>
-          {/* Session timer badge — hidden on the narrowest phones so
-              the name + back arrow keep their room. */}
+          {/* Session timer badge */}
           <Badge
             variant="outline"
             className={cn(
-              "ml-1 hidden gap-1 border-border text-[10px] sm:inline-flex sm:ml-2",
+              "hidden shrink-0 gap-1 border-border text-[10px] xl:inline-flex",
               sessionInfo.expired ? "text-red-400" : "text-primary"
             )}
           >
@@ -1140,7 +1139,7 @@ export function MessageThread({
           </Badge>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-1">
           {/* Contact-panel toggle — desktop only. The contact sidebar
               eats a chunk of horizontal width that crowds the thread on
               smaller laptops; this lets agents reclaim it when they just
@@ -1255,26 +1254,29 @@ export function MessageThread({
                 {conversation.ai_handoff_summary && !conversation.ai_autoreply_disabled && !assignedAgentId ? (
                   <Badge
                     variant="outline"
-                    className="gap-1.5 border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 text-[11px] cursor-pointer py-1 px-2.5 transition-colors font-semibold shadow-sm animate-pulse"
+                    className="gap-1 border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 text-[11px] cursor-pointer py-1 px-2 transition-colors font-semibold shadow-sm animate-pulse"
                   >
                     <AlertTriangle className="size-3 text-amber-400" />
-                    Takeover Requested (Click to Take Over)
+                    <span className="hidden 2xl:inline">Takeover Requested</span>
+                    <span className="2xl:hidden">Takeover</span>
                   </Badge>
                 ) : isAiHandled ? (
                   <Badge
                     variant="outline"
-                    className="gap-1.5 border-purple-500/40 bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 text-[11px] cursor-pointer py-1 px-2.5 transition-colors font-medium shadow-sm"
+                    className="gap-1 border-purple-500/40 bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 text-[11px] cursor-pointer py-1 px-2 transition-colors font-medium shadow-sm"
                   >
                     <Sparkles className="size-3 text-purple-400 animate-pulse" />
-                    AI Assistant: Active
+                    <span className="hidden 2xl:inline">AI Assistant: Active</span>
+                    <span className="2xl:hidden">AI Active</span>
                   </Badge>
                 ) : (
                   <Badge
                     variant="outline"
-                    className="gap-1.5 border-emerald-500/40 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 text-[11px] cursor-pointer py-1 px-2.5 transition-colors font-medium shadow-sm"
+                    className="gap-1 border-emerald-500/40 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 text-[11px] cursor-pointer py-1 px-2 transition-colors font-medium shadow-sm"
                   >
                     <User className="size-3 text-emerald-400" />
-                    Human Handled (Return to AI)
+                    <span className="hidden 2xl:inline">Human Handled (Return to AI)</span>
+                    <span className="2xl:hidden">Human</span>
                   </Badge>
                 )}
               </button>
@@ -1325,17 +1327,17 @@ export function MessageThread({
               }}
               title={conversation.is_hidden ? t("unhideConversation") : t("hideConversation")}
               aria-label={conversation.is_hidden ? t("unhideConversation") : t("hideConversation")}
-              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50 2xl:w-auto 2xl:gap-1 2xl:px-2 2xl:text-xs"
             >
               {conversation.is_hidden ? (
                 <>
                   <Eye className="h-3.5 w-3.5" />
-                  <span className="hidden xl:inline">{t("unhide")}</span>
+                  <span className="hidden 2xl:inline">{t("unhide")}</span>
                 </>
               ) : (
                 <>
                   <EyeOff className="h-3.5 w-3.5" />
-                  <span className="hidden xl:inline">{t("hide")}</span>
+                  <span className="hidden 2xl:inline">{t("hide")}</span>
                 </>
               )}
             </button>
@@ -1370,12 +1372,12 @@ export function MessageThread({
                   setBlockReason("");
                   setBlockDialogOpen(true);
                 }}
-                className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-rose-400 transition-colors hover:bg-rose-500/10 disabled:opacity-50"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-rose-400 transition-colors hover:bg-rose-500/10 disabled:opacity-50 2xl:w-auto 2xl:gap-1 2xl:px-2 2xl:text-xs"
                 title={t("blockNumber")}
                 aria-label={t("blockNumber")}
               >
                 <Ban className="h-3.5 w-3.5" />
-                <span className="hidden xl:inline">{t("block")}</span>
+                <span className="hidden 2xl:inline">{t("block")}</span>
               </button>
             )
           )}
@@ -1389,7 +1391,7 @@ export function MessageThread({
               )}
             >
               <UserPlus className="h-3 w-3" />
-              <span className="hidden sm:inline">{assignLabel}</span>
+              <span className="hidden 2xl:inline max-w-24 truncate">{assignLabel}</span>
               <ChevronDown className="h-3 w-3" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
