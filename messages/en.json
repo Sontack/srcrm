@@ -391,7 +391,8 @@
       "closeConversation": "Close conversation",
       "hideConversation": "Hide conversation",
       "unhideConversation": "Restore to Inbox",
-      "unblockNumber": "Unblock number"
+      "unblockNumber": "Unblock number",
+      "newMessage": "New Message"
     },
     "messageThread": {
       "backToConversations": "Back to conversations",
@@ -624,6 +625,50 @@
       "reviewForward": "Continue",
       "forwardFailed": "Failed to forward message",
       "forwardSuccess": "Message forwarded to {target}"
+    },
+    "startChat": {
+      "title": "Start New Chat",
+      "description": "Send a WhatsApp message to a new phone number or existing CRM contact.",
+      "newPhoneTab": "New Phone Number",
+      "existingContactTab": "Existing Contact",
+      "phoneLabel": "Phone Number (with Country Code)",
+      "codePrefix": "Code",
+      "invalidPhoneHint": "Enter a valid international number starting with + and country code (e.g. +919876543210)",
+      "customerNameLabel": "Customer Name (Optional)",
+      "customerNamePlaceholder": "e.g. John Doe",
+      "searchContactPlaceholder": "Search contacts by name, phone, or company...",
+      "loadingContacts": "Loading contacts...",
+      "noContactsFound": "No contacts found",
+      "blockedBadge": "Blocked",
+      "whatsappDisconnected": "WhatsApp is not connected. Configure your WhatsApp account in Settings first.",
+      "checkingRecipient": "Checking recipient status and 24-hour WhatsApp window...",
+      "recipientBlocked": "This contact or phone number is blocked. Unblock it before sending.",
+      "sessionOpenInfo": "24-hour WhatsApp session is active — send text, media, or template.",
+      "freeMessageTab": "Message / Media",
+      "templateTab": "Template",
+      "templateRequiredInfo": "Outside 24-hour window (or new contact): select an approved WhatsApp template to initiate the chat.",
+      "approvedTemplateLabel": "Approved WhatsApp Template",
+      "templatesCount": "{count} available",
+      "noApprovedTemplates": "No approved templates found. Approve and sync a template in Settings → Templates first.",
+      "chooseTemplatePlaceholder": "Select an approved template...",
+      "templateVariablesLabel": "Template Variables",
+      "messagePreviewLabel": "Message Preview",
+      "messagePlaceholder": "Type your message...",
+      "captionPlaceholder": "Optional caption...",
+      "attachLabel": "Attach",
+      "mediaImage": "Image",
+      "mediaVideo": "Video",
+      "mediaDocument": "Document",
+      "mediaAudio": "Audio",
+      "missingAccount": "Unable to resolve your account ID for upload.",
+      "fileTooLarge": "File is {size} MB — maximum is {max} MB.",
+      "uploadFailed": "Failed to upload media.",
+      "cancel": "Cancel",
+      "sending": "Sending...",
+      "sendMessageBtn": "Send & Open Chat",
+      "sendFailed": "Failed to send WhatsApp message",
+      "sendSuccess": "Message sent! Opening conversation in Inbox.",
+      "networkError": "Network error while sending message"
     }
   },
   "Contacts": {
@@ -672,7 +717,9 @@
       "toastBulkDeleted": "{count} contacts deleted",
       "filterByTag": "Filter by {name}",
       "removeTagFilter": "Remove {name} filter",
-      "selectContact": "Select {name}"
+      "selectContact": "Select {name}",
+      "newMessageBtn": "New Message",
+      "sendMessageAction": "Send Message"
     },
     "form": {
       "addTitle": "Add Contact",
@@ -772,7 +819,8 @@
       "toastCustomFieldsFailed": "Failed to save custom fields",
       "toastTemplateSent": "Template \"{name}\" sent",
       "toastTemplateFailed": "Failed to send template: {reason}",
-      "networkError": "network error"
+      "networkError": "network error",
+      "newMessageBtn": "New Message"
     },
     "importModal": {
       "title": "Import Contacts",

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { addContactTag, deleteContactTag } from '@/lib/contacts/tag-api';
 import { useAuth } from '@/hooks/use-auth';
@@ -39,7 +40,9 @@ import {
   X,
   DollarSign,
   LayoutTemplate,
+  MessageSquarePlus,
 } from 'lucide-react';
+import { StartNewChatDialog } from '@/components/inbox/start-new-chat-dialog';
 import { useTranslations } from 'next-intl';
 import { planCustomValueWrites } from '@/lib/contacts/custom-value-writes';
 import { contactHandle } from '@/lib/whatsapp/wa-identity';
@@ -59,8 +62,10 @@ export function ContactDetailView({
   onUpdated,
 }: ContactDetailViewProps) {
   const t = useTranslations('Contacts.detailView');
+  const router = useRouter();
   const supabase = createClient();
   const { accountId, defaultCurrency } = useAuth();
+  const [startChatOpen, setStartChatOpen] = useState(false);
 
   const [contact, setContact] = useState<Contact | null>(null);
   const [loading, setLoading] = useState(false);
@@ -445,12 +450,20 @@ export function ContactDetailView({
                   </div>
                 </div>
               </div>
-              <div className="mt-3">
+              <div className="mt-3 flex flex-wrap gap-2">
                 <Button
                   size="sm"
+                  onClick={() => setStartChatOpen(true)}
+                  className="bg-primary text-primary-foreground hover:bg-primary/90"
+                >
+                  <MessageSquarePlus className="size-4" />
+                  {t('newMessageBtn')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
                   onClick={() => setTemplatePickerOpen(true)}
                   disabled={sendingTemplate}
-                  className="bg-primary text-primary-foreground hover:bg-primary/90"
                 >
                   {sendingTemplate ? (
                     <Loader2 className="size-4 animate-spin" />
@@ -766,6 +779,15 @@ export function ContactDetailView({
       open={templatePickerOpen}
       onOpenChange={setTemplatePickerOpen}
       onSelect={handleSendTemplate}
+    />
+    <StartNewChatDialog
+      open={startChatOpen}
+      onOpenChange={setStartChatOpen}
+      initialContact={contact}
+      onChatStarted={({ conversationId }) => {
+        onOpenChange(false);
+        router.push(`/inbox?c=${conversationId}&filter=open`);
+      }}
     />
     </>
   );

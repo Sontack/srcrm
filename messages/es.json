@@ -391,7 +391,8 @@
       "closeConversation": "Cerrar conversación",
       "hideConversation": "Ocultar conversación",
       "unhideConversation": "Restaurar a la bandeja",
-      "unblockNumber": "Desbloquear número"
+      "unblockNumber": "Desbloquear número",
+      "newMessage": "Nuevo mensaje"
     },
     "messageThread": {
       "backToConversations": "Volver a las conversaciones",
@@ -624,6 +625,50 @@
       "reviewForward": "Continuar",
       "forwardFailed": "Error al reenviar el mensaje",
       "forwardSuccess": "Mensaje reenviado a {target}"
+    },
+    "startChat": {
+      "title": "Iniciar nuevo chat",
+      "description": "Envía un mensaje de WhatsApp a un número nuevo o contacto existente.",
+      "newPhoneTab": "Nuevo número",
+      "existingContactTab": "Contacto existente",
+      "phoneLabel": "Número de teléfono (con código de país)",
+      "codePrefix": "Código",
+      "invalidPhoneHint": "Introduce un número internacional válido con + y código de país (ej. +14155550123)",
+      "customerNameLabel": "Nombre del cliente (opcional)",
+      "customerNamePlaceholder": "Ej. Juan Pérez",
+      "searchContactPlaceholder": "Buscar por nombre, teléfono o empresa...",
+      "loadingContacts": "Cargando contactos...",
+      "noContactsFound": "No se encontraron contactos",
+      "blockedBadge": "Bloqueado",
+      "whatsappDisconnected": "WhatsApp no está conectado. Configura tu cuenta en Ajustes primero.",
+      "checkingRecipient": "Comprobando destinatario y ventana de 24 horas...",
+      "recipientBlocked": "Este contacto o número está bloqueado. Desbloquéalo antes de enviar.",
+      "sessionOpenInfo": "Ventana de 24 horas activa: envía texto, multimedia o plantilla.",
+      "freeMessageTab": "Mensaje / Media",
+      "templateTab": "Plantilla",
+      "templateRequiredInfo": "Fuera de la ventana de 24 horas (o nuevo contacto): selecciona una plantilla aprobada para iniciar el chat.",
+      "approvedTemplateLabel": "Plantilla aprobada de WhatsApp",
+      "templatesCount": "{count} disponibles",
+      "noApprovedTemplates": "No hay plantillas aprobadas. Sincroniza una plantilla en Ajustes → Plantillas primero.",
+      "chooseTemplatePlaceholder": "Seleccionar una plantilla aprobada...",
+      "templateVariablesLabel": "Variables de plantilla",
+      "messagePreviewLabel": "Vista previa",
+      "messagePlaceholder": "Escribe tu mensaje...",
+      "captionPlaceholder": "Descripción opcional...",
+      "attachLabel": "Adjuntar",
+      "mediaImage": "Imagen",
+      "mediaVideo": "Video",
+      "mediaDocument": "Documento",
+      "mediaAudio": "Audio",
+      "missingAccount": "No se pudo resolver tu cuenta para subir el archivo.",
+      "fileTooLarge": "El archivo pesa {size} MB — el máximo es {max} MB.",
+      "uploadFailed": "Error al subir el archivo.",
+      "cancel": "Cancelar",
+      "sending": "Enviando...",
+      "sendMessageBtn": "Enviar y abrir chat",
+      "sendFailed": "Error al enviar el mensaje de WhatsApp",
+      "sendSuccess": "¡Mensaje enviado! Abriendo conversación en la bandeja.",
+      "networkError": "Error de red al enviar el mensaje"
     }
   },
   "Contacts": {
@@ -672,7 +717,9 @@
       "toastBulkDeleted": "{count} contactos eliminados",
       "filterByTag": "Filtrar por {name}",
       "removeTagFilter": "Quitar el filtro {name}",
-      "selectContact": "Seleccionar {name}"
+      "selectContact": "Seleccionar {name}",
+      "newMessageBtn": "Nuevo mensaje",
+      "sendMessageAction": "Enviar mensaje"
     },
     "form": {
       "addTitle": "Agregar contacto",
@@ -772,7 +819,8 @@
       "toastCustomFieldsFailed": "Error al guardar los campos personalizados",
       "toastTemplateSent": "Plantilla \"{name}\" enviada",
       "toastTemplateFailed": "Error al enviar la plantilla: {reason}",
-      "networkError": "error de red"
+      "networkError": "error de red",
+      "newMessageBtn": "Nuevo mensaje"
     },
     "importModal": {
       "title": "Importar contactos",

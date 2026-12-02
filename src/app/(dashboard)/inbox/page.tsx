@@ -21,6 +21,7 @@ import { ConversationList } from "@/components/inbox/conversation-list";
 import { parseInboxFilter } from "@/lib/inbox/inbox-filters";
 import { MessageThread } from "@/components/inbox/message-thread";
 import { ContactSidebar } from "@/components/inbox/contact-sidebar";
+import { StartNewChatDialog } from "@/components/inbox/start-new-chat-dialog";
 import { WifiOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -73,6 +74,7 @@ function InboxPageInner() {
    */
   const [resyncToken, setResyncToken] = useState(0);
   const [blockedNumbers, setBlockedNumbers] = useState<BlockedNumber[]>([]);
+  const [startChatOpen, setStartChatOpen] = useState(false);
 
   const fetchBlockedNumbers = useCallback(async () => {
     try {
@@ -825,6 +827,7 @@ function InboxPageInner() {
             blockedNumbers={blockedNumbers}
             onManualBlockPhone={handleManualBlockPhone}
             onUnblockRecord={handleUnblockRecord}
+            onNewMessage={() => setStartChatOpen(true)}
           />
         </div>
 
@@ -876,6 +879,15 @@ function InboxPageInner() {
           </div>
         )}
       </div>
+
+      <StartNewChatDialog
+        open={startChatOpen}
+        onOpenChange={setStartChatOpen}
+        onChatStarted={({ conversationId }) => {
+          router.replace(`/inbox?c=${conversationId}&filter=open`, { scroll: false });
+          void handleSelectConversationById(conversationId);
+        }}
+      />
     </div>
   );
 }

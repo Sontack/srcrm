@@ -35,6 +35,7 @@ import {
   FolderOpen,
   Plus,
   Clock,
+  MessageSquarePlus,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { useTranslations } from "next-intl";
@@ -79,6 +80,7 @@ interface ConversationListProps {
     contactId?: string | null;
     conversationId?: string | null;
   }) => Promise<void>;
+  onNewMessage?: () => void;
 }
 
 const STATUS_COLORS: Record<ConversationStatus, string> = {
@@ -98,12 +100,12 @@ export function ConversationList({
   blockedNumbers = [],
   onManualBlockPhone,
   onUnblockRecord,
+  onNewMessage,
 }: ConversationListProps) {
   const t = useTranslations("Inbox.conversationList");
 
   const PRIMARY_TABS: { label: string; value: InboxFilter }[] = useMemo(
     () => [
-      { label: t("filterAll"), value: "all" },
       { label: t("filterOpen"), value: "open" },
       { label: t("filterPending"), value: "pending" },
       { label: t("filterClosed"), value: "closed" },
@@ -115,6 +117,7 @@ export function ConversationList({
 
   const SECONDARY_FILTERS: { label: string; value: InboxFilter }[] = useMemo(
     () => [
+      { label: t("filterAll"), value: "all" },
       { label: t("filterUnread"), value: "unread" },
       { label: t("filterWaiting"), value: "waiting" },
       { label: t("filterUnassigned"), value: "unassigned" },
@@ -125,6 +128,10 @@ export function ConversationList({
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InboxFilter>(initialFilter);
+
+  useEffect(() => {
+    setFilter(initialFilter);
+  }, [initialFilter]);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -372,8 +379,12 @@ export function ConversationList({
     <div className="flex h-full w-full flex-col border-r border-border bg-card lg:w-96">
       {/* Top Status Filter Tabs + Search + Secondary Filters */}
       <div className="space-y-2.5 border-b border-border p-3">
-        {/* Primary WhatsApp Business Status Tabs with Counts */}
-        <div className="flex flex-wrap gap-1">
+        {/* Primary WhatsApp Business Status Tabs (Open -> Pending -> Closed -> Hidden -> Blocked) */}
+        <div
+          role="tablist"
+          aria-label="Inbox conversation status filters"
+          className="grid grid-cols-5 gap-1"
+        >
           {PRIMARY_TABS.map((tab) => {
             const count =
               tab.value === "blocked" ? blockedTabCount : counts[tab.value];
@@ -382,25 +393,27 @@ export function ConversationList({
               <button
                 key={tab.value}
                 type="button"
+                role="tab"
+                aria-selected={isActiveTab}
                 onClick={() => setFilter(tab.value)}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                  "flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 py-1.5 text-[11px] font-medium transition-colors",
                   isActiveTab
                     ? tab.value === "blocked"
-                      ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                      ? "border-rose-500 bg-rose-500/20 text-rose-200 ring-1 ring-rose-500/40"
                       : tab.value === "hidden"
-                        ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
-                        : "border-primary/40 bg-primary/15 text-primary"
+                        ? "border-amber-500 bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/40"
+                        : "border-primary bg-primary text-primary-foreground shadow-sm"
                     : "border-border/70 bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
-                <span>{tab.label}</span>
+                <span className="truncate max-w-full">{tab.label}</span>
                 <span
                   className={cn(
-                    "rounded-full px-1.5 py-0.2 text-[10px] font-semibold",
-                    isActiveTab
-                      ? "bg-background/40 text-foreground"
-                      : "bg-background/60 text-muted-foreground",
+                    "rounded-full px-1.5 py-0 text-[10px] font-semibold",
+                    isActiveTab && tab.value !== "blocked" && tab.value !== "hidden"
+                      ? "bg-primary-foreground/20 text-primary-foreground"
+                      : "bg-background/60 text-foreground",
                   )}
                 >
                   {count}
@@ -410,15 +423,29 @@ export function ConversationList({
           })}
         </div>
 
-        {/* Search Input */}
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={handleSearchChange}
-            placeholder={t("searchPlaceholder")}
-            className="border-border bg-muted pl-9 text-sm text-foreground placeholder-muted-foreground focus:border-primary/50"
-          />
+        {/* Search Input + New Message shortcut */}
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={handleSearchChange}
+              placeholder={t("searchPlaceholder")}
+              className="border-border bg-muted pl-9 text-sm text-foreground placeholder-muted-foreground focus:border-primary/50"
+            />
+          </div>
+          {onNewMessage && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={onNewMessage}
+              title={t("newMessage")}
+              className="h-9 shrink-0 gap-1.5 px-2.5 text-xs"
+            >
+              <MessageSquarePlus className="h-4 w-4" />
+              <span className="hidden sm:inline">{t("newMessage")}</span>
+            </Button>
+          )}
         </div>
 
         {/* Secondary Views + Tags + Company + Bulk Select Toggle */}

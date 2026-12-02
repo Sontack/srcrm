@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { toast } from 'sonner';
 import type { Contact, Tag, ContactTag } from '@/types';
@@ -50,12 +51,14 @@ import {
   SlidersHorizontal,
   Filter,
   X,
+  MessageSquarePlus,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { ContactForm } from '@/components/contacts/contact-form';
 import { ContactDetailView } from '@/components/contacts/contact-detail-view';
 import { ImportModal } from '@/components/contacts/import-modal';
 import { CustomFieldsManager } from '@/components/contacts/custom-fields-manager';
+import { StartNewChatDialog } from '@/components/inbox/start-new-chat-dialog';
 import { useCan } from '@/hooks/use-can';
 import { GatedButton } from '@/components/ui/gated-button';
 import { useTranslations } from 'next-intl';
@@ -74,6 +77,7 @@ interface ContactWithTags extends Contact {
 export default function ContactsPage() {
   const t = useTranslations('Contacts.page');
   const tGate = useTranslations('GatedButton');
+  const router = useRouter();
   const supabase = createClient();
   const canEdit = useCan('send-messages');
   const canEditSettings = useCan('edit-settings');
@@ -101,6 +105,8 @@ export default function ContactsPage() {
   // Bulk selection (page-scoped — only the loaded rows are selectable)
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [startChatOpen, setStartChatOpen] = useState(false);
+  const [startChatContact, setStartChatContact] = useState<Contact | null>(null);
 
   // All tags for display
   const [tagsMap, setTagsMap] = useState<Record<string, Tag>>({});
@@ -450,7 +456,7 @@ export default function ContactsPage() {
             {totalCount > 0 ? t('subtitle', { count: totalCount }) : t('subtitleZero')}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {canEditSettings && (
             <Button
               variant="outline"
@@ -492,6 +498,19 @@ export default function ContactsPage() {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          <GatedButton
+            canAct={canEdit}
+            gateReason={tGate('reasons.addOrImportContacts')}
+            onClick={() => {
+              setStartChatContact(null);
+              setStartChatOpen(true);
+            }}
+            variant="outline"
+            className="border-primary/40 bg-primary/10 text-primary hover:bg-primary/20"
+          >
+            <MessageSquarePlus className="size-4" />
+            {t('newMessageBtn')}
+          </GatedButton>
           <GatedButton
             canAct={canEdit}
             gateReason={tGate('reasons.addOrImportContacts')}
@@ -787,6 +806,17 @@ export default function ContactsPage() {
                         <DropdownMenuItem
                           onClick={(e) => {
                             e.stopPropagation();
+                            setStartChatContact(contact);
+                            setStartChatOpen(true);
+                          }}
+                          className="text-popover-foreground focus:bg-muted focus:text-foreground"
+                        >
+                          <MessageSquarePlus className="size-4 text-primary" />
+                          {t('sendMessageAction')}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={(e) => {
+                            e.stopPropagation();
                             openEditForm(contact);
                           }}
                           className="text-popover-foreground focus:bg-muted focus:text-foreground"
@@ -949,6 +979,17 @@ export default function ContactsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Start New Chat / Message Dialog */}
+      <StartNewChatDialog
+        open={startChatOpen}
+        onOpenChange={setStartChatOpen}
+        initialContact={startChatContact}
+        onChatStarted={({ conversationId }) => {
+          fetchContacts();
+          router.push(`/inbox?c=${conversationId}&filter=open`);
+        }}
+      />
     </div>
   );
 }
