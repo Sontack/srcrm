@@ -1,16 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
-import { useAuth } from "@/hooks/use-auth";
-import { notificationsAccountFilter } from "@/lib/notifications/unread-count";
+import { useNotifications } from "@/hooks/use-notifications";
 import type { Notification } from "@/types";
 import { Bell, CheckCheck, Loader2, UserPlus } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
 // Icon per notification type. Only one type exists today
@@ -22,107 +19,19 @@ const TYPE_ICON: Record<Notification["type"], typeof Bell> = {
 export default function NotificationsPage() {
   const t = useTranslations("Notifications");
   const router = useRouter();
-  const { accountId } = useAuth();
-  const [notifications, setNotifications] = useState<Notification[] | null>(
-    null,
-  );
-  const [error, setError] = useState<string | null>(null);
-  const [markingAll, setMarkingAll] = useState(false);
-
-  const load = useCallback(async () => {
-    if (!accountId) return;
-    const supabase = createClient();
-    const { data, error: fetchErr } = await supabase
-      .from("notifications")
-      .select("*")
-      .eq("account_id", accountId)
-      .order("created_at", { ascending: false })
-      .limit(100);
-    if (fetchErr) {
-      setError(fetchErr.message);
-      return;
-    }
-    setNotifications((data ?? []) as Notification[]);
-  }, [accountId]);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    load();
-  }, [load]);
-
-  // Realtime — new assignments appear without a refresh, and a
-  // "mark all read" fired from another tab/device stays in sync here.
-  useEffect(() => {
-    if (!accountId) return;
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`notifications-page:${accountId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "notifications",
-          filter: notificationsAccountFilter(accountId),
-        },
-        (payload) => {
-          if (payload.eventType === "INSERT") {
-            const row = payload.new as Notification;
-            setNotifications((prev) => {
-              if (!prev) return [row];
-              if (prev.some((n) => n.id === row.id)) return prev;
-              return [row, ...prev];
-            });
-          } else if (payload.eventType === "UPDATE") {
-            const row = payload.new as Notification;
-            setNotifications((prev) =>
-              prev?.map((n) => (n.id === row.id ? { ...n, ...row } : n)) ??
-              prev,
-            );
-          } else if (payload.eventType === "DELETE") {
-            const oldRow = payload.old as Partial<Notification>;
-            setNotifications(
-              (prev) => prev?.filter((n) => n.id !== oldRow.id) ?? prev,
-            );
-          }
-        },
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [accountId]);
-
-  const markRead = useCallback(
-    async (id: string) => {
-      // Optimistic — the row is already visually "read" by the time the
-      // request lands, so the UI doesn't wait on the round-trip.
-      setNotifications(
-        (prev) =>
-          prev?.map((n) =>
-            n.id === id && !n.read_at
-              ? { ...n, read_at: new Date().toISOString() }
-              : n,
-          ) ?? prev,
-      );
-      const supabase = createClient();
-      const { error: updateErr } = await supabase
-        .from("notifications")
-        .update({ read_at: new Date().toISOString() })
-        .eq("id", id)
-        .is("read_at", null);
-      if (updateErr) {
-        toast.error(t("markReadFailed"));
-        load();
-      }
-    },
-    [load, t],
-  );
+  const {
+    notifications,
+    unreadCount,
+    error,
+    markingAll,
+    reload,
+    markRead,
+    markAllRead,
+  } = useNotifications();
 
   const handleClick = useCallback(
     (n: Notification) => {
-      if (!n.read_at) markRead(n.id);
+      if (!n.read_at) void markRead(n.id);
       if (n.conversation_id) {
         router.push(`/inbox?c=${n.conversation_id}`);
       }
@@ -130,33 +39,11 @@ export default function NotificationsPage() {
     [markRead, router],
   );
 
-  const unreadIds = notifications?.filter((n) => !n.read_at).map((n) => n.id) ?? [];
-
-  const markAllRead = useCallback(async () => {
-    if (unreadIds.length === 0 || !accountId) return;
-    setMarkingAll(true);
-    const now = new Date().toISOString();
-    setNotifications(
-      (prev) => prev?.map((n) => (n.read_at ? n : { ...n, read_at: now })) ?? prev,
-    );
-    const supabase = createClient();
-    const { error: updateErr } = await supabase
-      .from("notifications")
-      .update({ read_at: now })
-      .eq("account_id", accountId)
-      .is("read_at", null);
-    setMarkingAll(false);
-    if (updateErr) {
-      toast.error(t("markAllFailed"));
-      load();
-    }
-  }, [unreadIds.length, accountId, load, t]);
-
   if (error) {
     return (
       <div className="flex h-64 flex-col items-center justify-center gap-2">
         <p className="text-sm text-destructive">{error}</p>
-        <Button variant="outline" onClick={() => window.location.reload()}>
+        <Button variant="outline" onClick={() => void reload()}>
           {t("retry")}
         </Button>
       </div>
@@ -183,8 +70,8 @@ export default function NotificationsPage() {
         <Button
           variant="outline"
           size="sm"
-          disabled={unreadIds.length === 0 || markingAll}
-          onClick={markAllRead}
+          disabled={unreadCount === 0 || markingAll}
+          onClick={() => void markAllRead()}
         >
           {markingAll ? (
             <Loader2 className="h-4 w-4 animate-spin" />

@@ -17,6 +17,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ModeToggle } from "@/components/layout/mode-toggle";
+import { NotificationBell } from "@/components/layout/notification-bell";
+import { TooltipProvider } from "@/components/ui/tooltip";
 
 const pageTitles: Record<string, string> = {
   "/dashboard": "dashboard",
@@ -74,14 +76,16 @@ export function Header({ onOpenSidebar }: HeaderProps) {
         </h1>
       </div>
 
-      <div className="flex items-center gap-1 sm:gap-2">
-        <ModeToggle />
+      <TooltipProvider delay={300}>
+        <div className="flex items-center gap-1 sm:gap-1.5">
+          <NotificationBell />
+          <ModeToggle />
 
-        <DropdownMenu>
-        <DropdownMenuTrigger
-          className="flex items-center gap-2 rounded-md px-1 py-1 transition-colors hover:bg-muted/70 focus:bg-muted/70 focus:outline-none data-popup-open:bg-muted/70 sm:gap-3 sm:pl-1 sm:pr-3"
-          aria-label={t("openAccountMenu")}
-        >
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className="flex h-10 items-center gap-2 rounded-md px-1.5 transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-popup-open:bg-muted sm:gap-2.5 sm:pr-2.5"
+              aria-label={t("openAccountMenu")}
+            >
           <Avatar className="size-8">
             {profile?.avatar_url ? (
               <AvatarImage
@@ -141,9 +145,10 @@ export function Header({ onOpenSidebar }: HeaderProps) {
             <LogOut className="size-4" />
             {t("menuSignOut")}
           </DropdownMenuItem>
-        </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </TooltipProvider>
     </header>
   );
 }

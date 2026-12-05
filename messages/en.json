@@ -2465,12 +2465,16 @@
     "title": "Notifications",
     "description": "Conversations other teammates assign to you show up here.",
     "markAllRead": "Mark all as read",
+    "markOneRead": "Mark as read",
     "markReadFailed": "Failed to mark notification as read",
     "markAllFailed": "Failed to mark all as read",
     "retry": "Retry",
     "emptyTitle": "No notifications yet",
     "emptyDesc": "You'll see an alert here when someone assigns you a conversation.",
-    "unread": "Unread"
+    "unread": "Unread",
+    "bellLabel": "Notifications",
+    "bellLabelUnread": "{count} unread {count, plural, =1 {notification} other {notifications}}",
+    "viewAll": "View all notifications"
   },
   "Agents": {
     "title": "AI Agents",

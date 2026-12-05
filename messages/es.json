@@ -2465,12 +2465,16 @@
     "title": "Notificaciones",
     "description": "Las conversaciones que otros compañeros te asignan aparecen aquí.",
     "markAllRead": "Marcar todas como leídas",
+    "markOneRead": "Marcar como leída",
     "markReadFailed": "Error al marcar la notificación como leída",
     "markAllFailed": "Error al marcar todas como leídas",
     "retry": "Reintentar",
     "emptyTitle": "Aún no hay notificaciones",
     "emptyDesc": "Verás una alerta aquí cuando alguien te asigne una conversación.",
-    "unread": "Sin leer"
+    "unread": "Sin leer",
+    "bellLabel": "Notificaciones",
+    "bellLabelUnread": "{count} {count, plural, =1 {notificación sin leer} other {notificaciones sin leer}}",
+    "viewAll": "Ver todas las notificaciones"
   },
   "Agents": {
     "title": "Agentes de IA",
