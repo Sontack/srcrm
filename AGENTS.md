@@ -7,7 +7,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 ## GitHub Sync & Verification Workflow
 
 - Remote repository: `origin` -> `https://github.com/Sontack/srcrm.git`, production branch: `main`.
+- Git hooks are enabled via `git config core.hooksPath .githooks` (`.githooks/pre-commit` blocks `.env*`/secret/build files; `.githooks/pre-push` blocks non-fast-forward/force pushes and enforces `lint`, `typecheck`, `test`, and `build` before any push).
 - Always inspect `git status` before committing. Never commit `.env`, `.env.local`, `node_modules`, `.next`, `.vercel`, `build`, `coverage`, or any API keys/credentials.
-- Before pushing to `origin main`, run and verify `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build`, fixing any issues first.
-- Preserve Git history: never use `git push --force` or overwrite repository history. After verification passes, commit and push changes to `origin main` so GitHub Actions and Vercel production deployment (`https://srcrm-ten.vercel.app/dashboard`) update automatically.
+- When code changes are complete, run `npm run sync` (or `scripts/github-sync.ps1`) — or run `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build`, fix any failures, then commit and push to `origin main` without `--force` so GitHub Actions and Vercel production deployment (`https://srcrm-ten.vercel.app/dashboard`) update automatically.
 

@@ -1,0 +1,15 @@
+#!/usr/bin/env sh
+set -eu
+
+# Block committing secrets, environment files, dependencies, or build artifacts.
+staged_files="$(git diff --cached --name-only --diff-filter=ACMR)"
+if [ -n "$staged_files" ]; then
+  bad_env="$(printf '%s\n' "$staged_files" | grep -E '(^|/)\.env($|\.)' | grep -Ev '(^|/)\.env(\.local)?\.example$' || true)"
+  bad_other="$(printf '%s\n' "$staged_files" | grep -E '(^|/)(node_modules/|\.next/|\.vercel/|build/|coverage/|.*\.pem$|.*\.key$)' || true)"
+  if [ -n "$bad_env" ] || [ -n "$bad_other" ]; then
+    echo "ERROR: Refusing to commit forbidden/secret/build file(s):" >&2
+    [ -n "$bad_env" ] && printf '%s\n' "$bad_env" >&2
+    [ -n "$bad_other" ] && printf '%s\n' "$bad_other" >&2
+    exit 1
+  fi
+fi

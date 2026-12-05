@@ -1,0 +1,60 @@
+#!/usr/bin/env sh
+set -eu
+
+remote_name="${1:-origin}"
+remote_url="${2:-}"
+expected_url="https://github.com/Sontack/srcrm.git"
+
+if [ "$remote_name" != "origin" ]; then
+  echo "ERROR: Expected remote 'origin', got '$remote_name'." >&2
+  exit 1
+fi
+
+if [ -n "$remote_url" ] && [ "$remote_url" != "$expected_url" ]; then
+  echo "ERROR: Remote URL mismatch. Expected '$expected_url', got '$remote_url'." >&2
+  exit 1
+fi
+
+current_branch="$(git rev-parse --abbrev-ref HEAD)"
+if [ "$current_branch" != "main" ]; then
+  echo "ERROR: Refusing push from branch '$current_branch'; expected 'main'." >&2
+  exit 1
+fi
+
+# Reject non-fast-forward / history-rewriting pushes (preserve Git history).
+while read -r local_ref local_oid remote_ref remote_oid; do
+  if [ "$local_oid" = "0000000000000000000000000000000000000000" ]; then
+    echo "ERROR: Deleting remote branch '$remote_ref' is blocked." >&2
+    exit 1
+  fi
+  if [ "$remote_oid" != "0000000000000000000000000000000000000000" ]; then
+    if ! git merge-base --is-ancestor "$remote_oid" "$local_oid"; then
+      echo "ERROR: Non-fast-forward push blocked (force push is disallowed)." >&2
+      exit 1
+    fi
+  fi
+done
+
+if [ "${WACRM_SYNC_VERIFIED:-0}" = "1" ]; then
+  exit 0
+fi
+
+echo "[pre-push] Running lint, typecheck, tests, and production build..."
+npm run lint
+npm run typecheck
+npm test
+
+if [ -z "${NEXT_PUBLIC_SUPABASE_URL:-}" ]; then
+  export NEXT_PUBLIC_SUPABASE_URL="https://ci.example.supabase.co"
+fi
+if [ -z "${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}" ]; then
+  export NEXT_PUBLIC_SUPABASE_ANON_KEY="ci-dummy-anon-key"
+fi
+if [ -z "${ENCRYPTION_KEY:-}" ]; then
+  export ENCRYPTION_KEY="0000000000000000000000000000000000000000000000000000000000000000"
+fi
+if [ -z "${META_APP_SECRET:-}" ]; then
+  export META_APP_SECRET="ci-dummy-meta-secret"
+fi
+
+npm run build
