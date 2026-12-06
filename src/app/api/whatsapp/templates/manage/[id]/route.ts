@@ -209,6 +209,8 @@ export async function PATCH(request: Request, { params }: RouteContext) {
           buttons: template.buttons ?? null,
           sample_values: template.sample_values ?? {},
           template_kind: template.template_kind ?? 'standard',
+          library_category: template.library_category ?? null,
+          description: template.description ?? null,
           variables_meta: template.variables_meta ?? [],
           components_json: template.components_json ?? null,
           status: 'DRAFT',
@@ -756,6 +758,14 @@ export async function PATCH(request: Request, { params }: RouteContext) {
             typeof body.template_kind === 'string'
               ? body.template_kind
               : template.template_kind ?? 'standard',
+          library_category:
+            typeof body.library_category === 'string'
+              ? body.library_category
+              : template.library_category ?? null,
+          description:
+            typeof body.description === 'string'
+              ? body.description
+              : template.description ?? null,
           variables_meta: Array.isArray(body.variables_meta)
             ? body.variables_meta
             : template.variables_meta ?? [],

@@ -11,15 +11,22 @@ export async function GET() {
 
     const { data: config } = await supabase
       .from('whatsapp_config')
-      .select('waba_id, phone_number_id, is_connected, updated_at')
+      .select('waba_id, phone_number_id, status, connected_at, updated_at')
       .eq('account_id', accountId)
       .maybeSingle();
 
+    const hasWabaId = Boolean(config?.waba_id);
+    const hasPhoneNumberId = Boolean(config?.phone_number_id);
+    const isConnected =
+      hasWabaId &&
+      hasPhoneNumberId &&
+      (config?.status === 'connected' || Boolean(config?.connected_at));
+
     return NextResponse.json({
       hasConfig: Boolean(config),
-      isConnected: Boolean(config?.is_connected),
-      hasWabaId: Boolean(config?.waba_id),
-      hasPhoneNumberId: Boolean(config?.phone_number_id),
+      isConnected,
+      hasWabaId,
+      hasPhoneNumberId,
       wabaIdMasked: config?.waba_id
         ? `••••${String(config.waba_id).slice(-4)}`
         : null,

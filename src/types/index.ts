@@ -411,6 +411,15 @@ export interface TemplateHeaderLocation {
   address?: string;
 }
 
+export type WhatsAppLibraryCategory =
+  | 'business_communication'
+  | 'offers_marketing'
+  | 'payment_transaction'
+  | 'government_services'
+  | 'application_updates'
+  | 'appointment_booking'
+  | 'customer_relationship';
+
 export type WhatsAppTemplateKind =
   | 'standard'
   | 'promotional'
@@ -461,6 +470,9 @@ export interface MessageTemplate {
   is_archived?: boolean;
   archived_at?: string | null;
   template_kind?: WhatsAppTemplateKind | string;
+  library_category?: WhatsAppLibraryCategory | string | null;
+  description?: string | null;
+  is_library_template?: boolean;
   version?: number;
   parent_template_id?: string | null;
   components_json?: unknown;

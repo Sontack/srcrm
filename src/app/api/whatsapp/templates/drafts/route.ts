@@ -105,6 +105,14 @@ function normalizeDraftInput(body: Record<string, unknown>) {
     buttons: buttons.length > 0 ? buttons : null,
     sample_values: sampleValues,
     template_kind: templateKind,
+    library_category:
+      typeof body.library_category === 'string' && body.library_category.trim()
+        ? body.library_category.trim()
+        : null,
+    description:
+      typeof body.description === 'string' && body.description.trim()
+        ? body.description.trim()
+        : null,
     variables_meta: variablesMeta,
     change_note:
       typeof body.change_note === 'string' && body.change_note.trim()
@@ -220,6 +228,14 @@ export async function POST(request: Request) {
           buttons: parsed.buttons,
           sample_values: parsed.sample_values,
           template_kind: parsed.template_kind,
+          library_category:
+            parsed.library_category !== null
+              ? parsed.library_category
+              : existing.library_category ?? null,
+          description:
+            parsed.description !== null
+              ? parsed.description
+              : existing.description ?? null,
           variables_meta: parsed.variables_meta,
           components_json: componentsJson,
           status: 'DRAFT',
@@ -277,6 +293,8 @@ export async function POST(request: Request) {
         buttons: parsed.buttons,
         sample_values: parsed.sample_values,
         template_kind: parsed.template_kind,
+        library_category: parsed.library_category,
+        description: parsed.description,
         variables_meta: parsed.variables_meta,
         components_json: componentsJson,
         status: 'DRAFT',

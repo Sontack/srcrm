@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { Button } from '@/components/ui/button';
@@ -32,6 +32,8 @@ import {
   Eye,
   FilePlus2,
   History,
+  Languages,
+  Library,
   Loader2,
   Megaphone,
   Pencil,
@@ -44,6 +46,7 @@ import {
 import { toast } from 'sonner';
 import { templateStatusConfig } from '@/lib/template-status';
 import { WHATSAPP_TEMPLATE_KIND_META } from '@/lib/whatsapp/template-presets';
+import { WHATSAPP_LIBRARY_CATEGORIES } from '@/lib/whatsapp/template-library-types';
 import {
   WhatsAppTemplateBuilder,
   type MetaReadinessStatus,
@@ -84,7 +87,11 @@ export function WhatsAppTemplateWorkspace() {
     useState<MetaReadinessStatus | null>(null);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [libraryFilter, setLibraryFilter] = useState<string>('all');
+  const [languageFilter, setLanguageFilter] = useState<string>('all');
   const [syncingAll, setSyncingAll] = useState(false);
+  const [seedingLibrary, setSeedingLibrary] = useState(false);
+  const autoSeedAttempted = useRef(false);
 
   const [editingTemplate, setEditingTemplate] =
     useState<MessageTemplate | null>(null);
@@ -122,7 +129,37 @@ export function WhatsAppTemplateWorkspace() {
       if (tplRes.error) {
         toast.error('Failed to load WhatsApp templates');
       } else {
-        setTemplates((tplRes.data as MessageTemplate[]) ?? []);
+        const rows = (tplRes.data as MessageTemplate[]) ?? [];
+        setTemplates(rows);
+
+        // If this account has never been seeded with the ready-made library yet,
+        // automatically populate it in the background on first visit.
+        if (
+          !autoSeedAttempted.current &&
+          !rows.some((r) => Boolean(r.is_library_template))
+        ) {
+          autoSeedAttempted.current = true;
+          try {
+            const seedRes = await fetch('/api/whatsapp/templates/library/seed', {
+              method: 'POST',
+            });
+            if (seedRes.ok) {
+              const seedJson = await seedRes.json();
+              if ((seedJson.inserted ?? 0) > 0) {
+                const { data: refreshed } = await supabase
+                  .from('message_templates')
+                  .select('*')
+                  .order('updated_at', { ascending: false, nullsFirst: false })
+                  .order('created_at', { ascending: false });
+                if (refreshed) {
+                  setTemplates(refreshed as MessageTemplate[]);
+                }
+              }
+            }
+          } catch {
+            // Silently ignore auto-seed failure for non-admin viewers.
+          }
+        }
       }
 
       if (statusRes) {
@@ -156,6 +193,18 @@ export function WhatsAppTemplateWorkspace() {
     };
   }, [templates]);
 
+  const libraryCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const tpl of templates) {
+      if (tpl.is_archived || !tpl.library_category) continue;
+      if (languageFilter !== 'all' && (tpl.language ?? 'en_US') !== languageFilter) {
+        continue;
+      }
+      map[tpl.library_category] = (map[tpl.library_category] ?? 0) + 1;
+    }
+    return map;
+  }, [languageFilter, templates]);
+
   const filteredTemplates = useMemo(() => {
     if (activeTab === 'create') return [];
     const q = search.trim().toLowerCase();
@@ -187,12 +236,22 @@ export function WhatsAppTemplateWorkspace() {
         return false;
       }
 
+      if (libraryFilter !== 'all' && tpl.library_category !== libraryFilter) {
+        return false;
+      }
+
+      if (languageFilter !== 'all' && (tpl.language ?? 'en_US') !== languageFilter) {
+        return false;
+      }
+
       if (q) {
         const hay = [
           tpl.name,
+          tpl.description ?? '',
           tpl.body_text,
           tpl.footer_text ?? '',
           tpl.category,
+          tpl.library_category ?? '',
           tpl.meta_template_id ?? '',
         ]
           .join(' ')
@@ -202,7 +261,38 @@ export function WhatsAppTemplateWorkspace() {
 
       return true;
     });
-  }, [activeTab, categoryFilter, search, templates]);
+  }, [
+    activeTab,
+    categoryFilter,
+    languageFilter,
+    libraryFilter,
+    search,
+    templates,
+  ]);
+
+  async function handleSeedLibrary() {
+    setSeedingLibrary(true);
+    try {
+      const res = await fetch('/api/whatsapp/templates/library/seed', {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || 'Failed to load library templates');
+        return;
+      }
+      toast.success(
+        data.inserted > 0
+          ? `Added ${data.inserted} ready-made templates to your library`
+          : 'All ready-made templates are already present in your library',
+      );
+      await fetchTemplatesAndStatus();
+    } catch {
+      toast.error('Failed to populate template library');
+    } finally {
+      setSeedingLibrary(false);
+    }
+  }
 
   async function handleSyncAll() {
     setSyncingAll(true);
@@ -384,6 +474,16 @@ export function WhatsAppTemplateWorkspace() {
           <Button
             variant="outline"
             size="sm"
+            disabled={seedingLibrary}
+            onClick={() => void handleSeedLibrary()}
+            title="Ensure all ready-made English & Bengali library templates exist without overwriting edits"
+          >
+            <Library className={`size-3.5 mr-1.5 ${seedingLibrary ? 'animate-pulse' : ''}`} />
+            {seedingLibrary ? 'Loading Library…' : 'Sync Ready-Made Library'}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             disabled={syncingAll}
             onClick={() => void handleSyncAll()}
           >
@@ -456,6 +556,35 @@ export function WhatsAppTemplateWorkspace() {
         />
       ) : (
         <>
+          {/* Business Library Category Strip */}
+          <div className="flex flex-wrap gap-1.5 rounded-lg border border-border/70 bg-muted/20 p-2">
+            <Button
+              type="button"
+              size="sm"
+              variant={libraryFilter === 'all' ? 'secondary' : 'ghost'}
+              className="h-7 text-xs"
+              onClick={() => setLibraryFilter('all')}
+            >
+              All Library Categories
+            </Button>
+            {WHATSAPP_LIBRARY_CATEGORIES.map((grp) => (
+              <Button
+                key={grp.id}
+                type="button"
+                size="sm"
+                variant={libraryFilter === grp.id ? 'secondary' : 'ghost'}
+                className="h-7 text-xs gap-1.5"
+                title={grp.description}
+                onClick={() => setLibraryFilter(grp.id)}
+              >
+                <span>{grp.label}</span>
+                <span className="rounded-full bg-background/80 px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground">
+                  {libraryCounts[grp.id] ?? 0}
+                </span>
+              </Button>
+            ))}
+          </div>
+
           {/* Filter Bar */}
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="relative flex-1 max-w-md">
@@ -463,22 +592,38 @@ export function WhatsAppTemplateWorkspace() {
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search template name, body text, or Meta ID…"
+                placeholder="Search template name, description, body text, or Meta ID…"
                 className="pl-8 h-8 text-xs"
               />
             </div>
 
-            <Select value={categoryFilter} onValueChange={(v) => setCategoryFilter(v || 'all')}>
-              <SelectTrigger className="w-44 h-8 text-xs">
-                <SelectValue placeholder="All Categories" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Categories</SelectItem>
-                <SelectItem value="Utility">Utility</SelectItem>
-                <SelectItem value="Marketing">Marketing</SelectItem>
-                <SelectItem value="Authentication">Authentication</SelectItem>
-              </SelectContent>
-            </Select>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select value={languageFilter} onValueChange={(v) => setLanguageFilter(v || 'all')}>
+                <SelectTrigger className="w-40 h-8 text-xs">
+                  <Languages className="size-3.5 mr-1.5 text-muted-foreground" />
+                  <SelectValue placeholder="All Languages" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Languages</SelectItem>
+                  <SelectItem value="en_US">English (en_US)</SelectItem>
+                  <SelectItem value="bn">Bengali (bn)</SelectItem>
+                  <SelectItem value="en">English (en)</SelectItem>
+                  <SelectItem value="hi">Hindi (hi)</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <Select value={categoryFilter} onValueChange={(v) => setCategoryFilter(v || 'all')}>
+                <SelectTrigger className="w-40 h-8 text-xs">
+                  <SelectValue placeholder="All Meta Categories" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Meta Categories</SelectItem>
+                  <SelectItem value="Utility">Utility</SelectItem>
+                  <SelectItem value="Marketing">Marketing</SelectItem>
+                  <SelectItem value="Authentication">Authentication</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
           {/* Template Cards Grid */}
@@ -534,9 +679,28 @@ export function WhatsAppTemplateWorkspace() {
                             <Badge className={`text-[10px] border ${statusInfo.classes}`}>
                               {statusInfo.label}
                             </Badge>
+                            <Badge
+                              variant="outline"
+                              className={`text-[10px] ${
+                                tpl.language === 'bn'
+                                  ? 'border-emerald-500/30 text-emerald-300 bg-emerald-500/10'
+                                  : 'border-sky-500/30 text-sky-300 bg-sky-500/10'
+                              }`}
+                            >
+                              {tpl.language === 'bn'
+                                ? 'বাংলা (BN)'
+                                : tpl.language || 'en_US'}
+                            </Badge>
                             <Badge variant="outline" className={`text-[10px] border ${kindInfo.badgeClass}`}>
                               {kindInfo.label}
                             </Badge>
+                            {tpl.library_category && (
+                              <Badge variant="outline" className="text-[10px] border-primary/30 text-primary bg-primary/5">
+                                {WHATSAPP_LIBRARY_CATEGORIES.find(
+                                  (c) => c.id === tpl.library_category,
+                                )?.shortLabel ?? tpl.library_category}
+                              </Badge>
+                            )}
                             {typeof tpl.version === 'number' && (
                               <Badge variant="outline" className="text-[10px]">
                                 v{tpl.version}
@@ -552,13 +716,21 @@ export function WhatsAppTemplateWorkspace() {
                           <p className="text-[11px] text-muted-foreground">
                             {tpl.category} · {tpl.language || 'en_US'}
                             {tpl.header_type ? ` · ${tpl.header_type.toUpperCase()} header` : ''}
+                            {Array.isArray(tpl.buttons) && tpl.buttons.length > 0
+                              ? ` · ${tpl.buttons.length} button${tpl.buttons.length === 1 ? '' : 's'}`
+                              : ''}
                             {tpl.meta_template_id ? ` · Meta #${tpl.meta_template_id}` : ''}
                             {tpl.quality_score ? ` · Quality: ${tpl.quality_score}` : ''}
                           </p>
+                          {tpl.description && (
+                            <p className="text-[11px] text-foreground/80">
+                              {tpl.description}
+                            </p>
+                          )}
                         </div>
                       </div>
 
-                      <p className="text-xs text-muted-foreground line-clamp-2 whitespace-pre-wrap">
+                      <p className="text-xs text-muted-foreground line-clamp-3 whitespace-pre-wrap">
                         {tpl.body_text}
                       </p>
 

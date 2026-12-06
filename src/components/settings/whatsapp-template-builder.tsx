@@ -46,6 +46,7 @@ import {
   WHATSAPP_TEMPLATE_BLUEPRINTS,
   type TemplateBlueprint,
 } from '@/lib/whatsapp/template-presets';
+import { WHATSAPP_LIBRARY_CATEGORIES } from '@/lib/whatsapp/template-library-types';
 import { WhatsAppPreviewCard } from './whatsapp-preview-card';
 import type {
   MessageTemplate,
@@ -109,6 +110,12 @@ export function WhatsAppTemplateBuilder({
 
   const [templateKind, setTemplateKind] = useState<WhatsAppTemplateKind>(
     (initialTemplate?.template_kind as WhatsAppTemplateKind) || 'standard',
+  );
+  const [libraryCategory, setLibraryCategory] = useState<string>(
+    initialTemplate?.library_category ?? '',
+  );
+  const [description, setDescription] = useState<string>(
+    initialTemplate?.description ?? '',
   );
   const [name, setName] = useState(initialTemplate?.name ?? '');
   const [category, setCategory] = useState<MessageTemplate['category']>(
@@ -281,6 +288,8 @@ export function WhatsAppTemplateBuilder({
       category,
       language: language.trim() || 'en_US',
       template_kind: templateKind,
+      library_category: libraryCategory || undefined,
+      description: description.trim() || undefined,
       header_type: headerType === 'none' ? undefined : headerType,
       header_content: headerType === 'text' ? headerContent : undefined,
       header_media_url:
@@ -560,6 +569,39 @@ export function WhatsAppTemplateBuilder({
                     disabled={hasMetaId}
                     placeholder="en_US or bn"
                     className="h-8 text-xs mt-1"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label>Business Library Group</Label>
+                  <Select
+                    value={libraryCategory || '__none'}
+                    onValueChange={(val) =>
+                      setLibraryCategory(!val || val === '__none' ? '' : val)
+                    }
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue placeholder="Custom / Uncategorized" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none">Custom / General</SelectItem>
+                      {WHATSAPP_LIBRARY_CATEGORIES.map((grp) => (
+                        <SelectItem key={grp.id} value={grp.id}>
+                          {grp.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Template Description</Label>
+                  <Input
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Brief description of when to use this template"
                   />
                 </div>
               </div>

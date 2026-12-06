@@ -176,6 +176,12 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'message_templates.is_archived column is missing — migration 068 did not apply';
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'message_templates' AND column_name = 'is_library_template'
+  ) THEN
+    RAISE EXCEPTION 'message_templates.is_library_template column is missing — migration 069 did not apply';
+  END IF;
   IF to_regclass('public.whatsapp_template_versions') IS NULL
      OR to_regclass('public.whatsapp_template_submissions') IS NULL THEN
     RAISE EXCEPTION 'whatsapp_template_versions/submissions tables missing — migration 068 did not apply';
