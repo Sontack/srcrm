@@ -367,6 +367,20 @@ export async function sendMessageToConversation(
       );
     }
     templateRow = resolved.row;
+    if (templateRow?.is_archived) {
+      throw new SendMessageError(
+        'template_archived',
+        'Archived templates cannot be sent. Unarchive this template first.',
+        400
+      );
+    }
+    if (templateRow?.status && templateRow.status !== 'APPROVED') {
+      throw new SendMessageError(
+        'template_not_approved',
+        `Template "${templateRow.name}" is ${templateRow.status}. Only APPROVED templates can be sent.`,
+        400
+      );
+    }
     sendLanguage = resolved.language;
   }
 

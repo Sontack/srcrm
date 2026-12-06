@@ -290,6 +290,7 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
             .from("message_templates")
             .select("*")
             .eq("status", "APPROVED")
+            .eq("is_archived", false)
             .order("name"),
           supabase.from("custom_fields").select("*").order("field_name"),
           supabase.from("pipelines").select("id, name").order("name"),

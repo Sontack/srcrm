@@ -163,6 +163,20 @@ export async function POST(request: Request) {
       )
     }
     const templateRow = resolvedTemplate.row
+    if (templateRow?.is_archived) {
+      return NextResponse.json(
+        { error: 'Archived templates cannot be sent in a broadcast.' },
+        { status: 400 },
+      )
+    }
+    if (templateRow?.status && templateRow.status !== 'APPROVED') {
+      return NextResponse.json(
+        {
+          error: `Template "${templateRow.name}" has status ${templateRow.status}. Only APPROVED templates can be sent.`,
+        },
+        { status: 400 },
+      )
+    }
 
     const blockedIndex = await getBlockedIndex(supabase, accountId)
 

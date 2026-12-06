@@ -15,7 +15,7 @@ import type { TemplateButton } from '@/types';
 
 export interface MetaComponent {
   type: 'HEADER' | 'BODY' | 'FOOTER' | 'BUTTONS';
-  format?: 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT';
+  format?: 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT' | 'LOCATION';
   text?: string;
   buttons?: MetaButtonPayload[];
   example?: {
@@ -37,6 +37,10 @@ interface MetaButtonPayload {
 function buildHeaderComponent(payload: TemplatePayload): MetaComponent | null {
   const { header_type, header_content, header_media_url, header_handle } = payload;
   if (!header_type) return null;
+
+  if (header_type === 'location') {
+    return { type: 'HEADER', format: 'LOCATION' };
+  }
 
   if (header_type === 'text') {
     const headerSample = payload.sample_values?.header;

@@ -18,6 +18,7 @@
 import type {
   MessageTemplate,
   TemplateButton,
+  TemplateHeaderLocation,
   TemplateSampleValues,
 } from '@/types';
 import { getT } from '@/lib/i18n/translate';
@@ -45,6 +46,7 @@ export interface TemplatePayload {
   header_content?: string;
   header_media_url?: string;
   header_handle?: string;
+  header_location?: TemplateHeaderLocation | null;
   body_text: string;
   footer_text?: string;
   buttons?: TemplateButton[];
@@ -148,11 +150,34 @@ export interface HeaderValidationResult {
 export function validateHeader(
   payload: Pick<
     TemplatePayload,
-    'header_type' | 'header_content' | 'header_media_url' | 'header_handle'
+    'header_type' | 'header_content' | 'header_media_url' | 'header_handle' | 'header_location'
   >,
 ): HeaderValidationResult {
-  const { header_type, header_content, header_media_url, header_handle } = payload;
+  const { header_type, header_content, header_media_url, header_handle, header_location } = payload;
   if (!header_type) return { variableCount: 0 };
+
+  if (header_type === 'location') {
+    if (header_location) {
+      const { latitude, longitude } = header_location;
+      if (
+        typeof latitude !== 'number' ||
+        !Number.isFinite(latitude) ||
+        latitude < -90 ||
+        latitude > 90
+      ) {
+        throw new Error('Location header latitude must be between -90 and 90.');
+      }
+      if (
+        typeof longitude !== 'number' ||
+        !Number.isFinite(longitude) ||
+        longitude < -180 ||
+        longitude > 180
+      ) {
+        throw new Error('Location header longitude must be between -180 and 180.');
+      }
+    }
+    return { variableCount: 0 };
+  }
 
   if (header_type === 'text') {
     if (!header_content || !header_content.trim()) {

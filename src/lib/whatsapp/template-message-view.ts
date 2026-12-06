@@ -1,8 +1,14 @@
-import type { Message, MessageTemplate, TemplateButton } from '@/types';
+import type {
+  Message,
+  MessageTemplate,
+  TemplateButton,
+  TemplateHeaderLocation,
+} from '@/types';
 
 export type TemplateMessageHeader =
   | { type: 'text'; text: string }
-  | { type: 'image' | 'video' | 'document'; url: string | null };
+  | { type: 'image' | 'video' | 'document'; url: string | null }
+  | { type: 'location'; location: TemplateHeaderLocation | null };
 
 export interface TemplateMessageView {
   header: TemplateMessageHeader | null;
@@ -43,6 +49,11 @@ export function templateMessageView(
     header = template?.header_content
       ? { type: 'text', text: template.header_content }
       : null;
+  } else if (headerType === 'location') {
+    header = {
+      type: 'location',
+      location: template?.header_location ?? null,
+    };
   } else if (headerType) {
     header = {
       type: headerType,

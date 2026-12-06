@@ -106,9 +106,13 @@ export async function resolveTemplateRow(
   // Sorted here rather than with `.order()` so the only query-builder
   // surface this helper depends on is select + eq — the same shape the
   // callers' existing fakes implement.
-  const rows = ((Array.isArray(data) ? data : []) as { language?: string }[])
+  const rows = ((Array.isArray(data) ? data : []) as { language?: string; is_archived?: boolean }[])
     .slice()
-    .sort((a, b) => (a.language ?? '').localeCompare(b.language ?? ''));
+    .sort((a, b) => {
+      const archDiff = Number(Boolean(a.is_archived)) - Number(Boolean(b.is_archived));
+      if (archDiff !== 0) return archDiff;
+      return (a.language ?? '').localeCompare(b.language ?? '');
+    });
   const fallbackLanguage = requestedLanguage || 'en_US';
 
   if (rows.length === 0) {

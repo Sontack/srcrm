@@ -109,6 +109,7 @@ export function ForwardMessageDialog({
         .from("message_templates")
         .select("*")
         .eq("status", "APPROVED")
+        .eq("is_archived", false)
         .order("name"),
       fetch(`/api/inbox/messages/${message.id}/forward`)
         .then((r) => (r.ok ? r.json() : { forwards: [] }))

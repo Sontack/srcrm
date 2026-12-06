@@ -55,6 +55,7 @@ interface MetaTemplate {
   language: string
   status: string
   category: string
+  rejected_reason?: string
   components?: MetaTemplateComponent[]
   quality_score?: { score?: string } | string
 }
@@ -173,7 +174,7 @@ export async function POST() {
     const metaTemplates: MetaTemplate[] = []
     let nextUrl:
       | string
-      | null = `${META_API_BASE}/${config.waba_id}/message_templates?limit=100&fields=id,name,language,status,category,components,quality_score`
+      | null = `${META_API_BASE}/${config.waba_id}/message_templates?limit=100&fields=id,name,language,status,category,components,quality_score,rejected_reason`
     const PAGE_CAP = 20
     let pageCount = 0
 
@@ -220,10 +221,12 @@ export async function POST() {
         headerFormat === 'TEXT' ||
         headerFormat === 'IMAGE' ||
         headerFormat === 'VIDEO' ||
-        headerFormat === 'DOCUMENT'
+        headerFormat === 'DOCUMENT' ||
+        headerFormat === 'LOCATION'
           ? headerFormat.toLowerCase()
           : null
 
+      const normalizedStatus = normalizeStatus(t.status)
       const row = {
         // Account tenancy. account_id is NOT NULL on message_templates
         // post-017, so an INSERT without it errors.
@@ -238,10 +241,19 @@ export async function POST() {
         footer_text: footer?.text ?? null,
         buttons: parsedButtons.length ? parsedButtons : null,
         sample_values: sampleValues,
-        status: normalizeStatus(t.status),
+        status: normalizedStatus,
         meta_template_id: t.id,
         quality_score: normalizeQualityScore(t.quality_score),
+        rejection_reason:
+          normalizedStatus === 'REJECTED'
+            ? t.rejected_reason || 'Rejected by Meta'
+            : normalizedStatus === 'APPROVED' || normalizedStatus === 'PENDING'
+              ? null
+              : undefined,
         updated_at: new Date().toISOString(),
+      }
+      if (row.rejection_reason === undefined) {
+        delete (row as Record<string, unknown>).rejection_reason
       }
 
       const { data: matches, error: lookupErr } = await supabase

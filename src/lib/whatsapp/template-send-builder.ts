@@ -33,7 +33,7 @@
  * not a 400 from Meta that doesn't say which field broke.
  */
 
-import type { MessageTemplate, TemplateButton } from '@/types';
+import type { MessageTemplate, TemplateButton, TemplateHeaderLocation } from '@/types';
 import {
   extractTemplateVariables,
   extractVariableIndices,
@@ -55,6 +55,8 @@ export interface SendTimeParams {
   headerMediaUrl?: string;
   /** Alternative: send the media by Meta media id (from prior upload). */
   headerMediaId?: string;
+  /** Location payload when header_type is 'location'. */
+  headerLocation?: TemplateHeaderLocation;
   /**
    * Per-button overrides keyed by the button's index in the
    * template's `buttons` array. Used for URL buttons with a {{1}}
@@ -79,6 +81,15 @@ type MetaSendParameter =
   | { type: 'image'; image: { link?: string; id?: string } }
   | { type: 'video'; video: { link?: string; id?: string } }
   | { type: 'document'; document: { link?: string; id?: string } }
+  | {
+      type: 'location';
+      location: {
+        latitude: string;
+        longitude: string;
+        name?: string;
+        address?: string;
+      };
+    }
   | { type: 'coupon_code'; coupon_code: string }
   | { type: 'payload'; payload: string };
 
@@ -88,6 +99,31 @@ function buildHeaderComponent(
 ): MetaSendComponent | null {
   const headerType = template.header_type;
   if (!headerType) return null;
+
+  if (headerType === 'location') {
+    const loc = params.headerLocation ?? template.header_location;
+    if (
+      !loc ||
+      typeof loc.latitude !== 'number' ||
+      typeof loc.longitude !== 'number'
+    ) {
+      throw new Error('Location header requires latitude and longitude at send time.');
+    }
+    return {
+      type: 'header',
+      parameters: [
+        {
+          type: 'location',
+          location: {
+            latitude: String(loc.latitude),
+            longitude: String(loc.longitude),
+            ...(loc.name ? { name: loc.name } : {}),
+            ...(loc.address ? { address: loc.address } : {}),
+          },
+        },
+      ],
+    };
+  }
 
   if (headerType === 'text') {
     // TEXT header with {{1}} → need a value. Static text headers

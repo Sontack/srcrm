@@ -157,7 +157,12 @@ export function StartNewChatDialog({
 
     Promise.all([
       supabase.from("contacts").select("*").order("updated_at", { ascending: false }).limit(200),
-      supabase.from("message_templates").select("*").eq("status", "APPROVED").order("name"),
+      supabase
+        .from("message_templates")
+        .select("*")
+        .eq("status", "APPROVED")
+        .eq("is_archived", false)
+        .order("name"),
     ]).then(([cRes, tplRes]) => {
       if (cancelled) return;
       setContacts((cRes.data as Contact[]) ?? []);

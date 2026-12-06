@@ -404,16 +404,47 @@ export interface TemplateSampleValues {
   header?: string[];
 }
 
+export interface TemplateHeaderLocation {
+  latitude: number;
+  longitude: number;
+  name?: string;
+  address?: string;
+}
+
+export type WhatsAppTemplateKind =
+  | 'standard'
+  | 'promotional'
+  | 'offer_discount'
+  | 'service_announcement'
+  | 'document_requirement'
+  | 'payment_reminder'
+  | 'appointment_confirmation'
+  | 'order_booking'
+  | 'customer_support'
+  | 'media_image'
+  | 'media_video'
+  | 'media_document'
+  | 'location_interactive';
+
+export interface TemplateVariableMeta {
+  key: string;
+  label?: string;
+  sample?: string;
+  target?: 'header' | 'body' | 'url';
+}
+
 export interface MessageTemplate {
   id: string;
   user_id: string;
+  account_id?: string;
   name: string;
   category: 'Marketing' | 'Utility' | 'Authentication';
   language?: string;
-  header_type?: 'text' | 'image' | 'video' | 'document';
+  header_type?: 'text' | 'image' | 'video' | 'document' | 'location';
   header_content?: string;
   header_handle?: string;
   header_media_url?: string;
+  header_location?: TemplateHeaderLocation | null;
   body_text: string;
   footer_text?: string;
   buttons?: TemplateButton[];
@@ -427,6 +458,43 @@ export interface MessageTemplate {
   source?: 'meta' | 'n8n' | 'custom';
   is_enabled?: boolean;
   n8n_template_id?: string;
+  is_archived?: boolean;
+  archived_at?: string | null;
+  template_kind?: WhatsAppTemplateKind | string;
+  version?: number;
+  parent_template_id?: string | null;
+  components_json?: unknown;
+  variables_meta?: TemplateVariableMeta[];
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface WhatsAppTemplateVersion {
+  id: string;
+  template_id: string;
+  account_id: string;
+  user_id?: string | null;
+  version_number: number;
+  status: string;
+  meta_template_id?: string | null;
+  snapshot: Partial<MessageTemplate> & Record<string, unknown>;
+  change_note?: string | null;
+  created_at: string;
+}
+
+export interface WhatsAppTemplateSubmission {
+  id: string;
+  template_id: string;
+  account_id: string;
+  user_id?: string | null;
+  version_number: number;
+  action: string;
+  meta_template_id?: string | null;
+  status: string;
+  rejection_reason?: string | null;
+  error_message?: string | null;
+  request_payload?: unknown;
+  response_payload?: unknown;
   created_at: string;
 }
 

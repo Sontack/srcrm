@@ -13,7 +13,10 @@ import {
   RotateCcw,
   Upload,
   Webhook,
+  MessageSquareText,
+  Layers,
 } from 'lucide-react';
+import { WhatsAppTemplateWorkspace } from './whatsapp-template-workspace';
 import { createClient } from '@/lib/supabase/client';
 import {
   uploadAccountMedia,
@@ -133,6 +136,50 @@ function emptyButton(type: TemplateButton['type']): TemplateButton {
 }
 
 export function TemplateManager() {
+  const [section, setSection] = useState<'whatsapp' | 'facebook'>('whatsapp');
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 p-2">
+        <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant={section === 'whatsapp' ? 'default' : 'ghost'}
+            onClick={() => setSection('whatsapp')}
+            className="gap-1.5"
+          >
+            <MessageSquareText className="size-4" />
+            WhatsApp Templates
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={section === 'facebook' ? 'default' : 'ghost'}
+            onClick={() => setSection('facebook')}
+            className="gap-1.5"
+          >
+            <Layers className="size-4" />
+            Facebook Templates
+          </Button>
+        </div>
+        <span className="text-[11px] text-muted-foreground px-2">
+          {section === 'whatsapp'
+            ? 'Full WhatsApp Builder, versioning, Meta approval workflow & archive'
+            : 'Existing Facebook / Message Template Builder'}
+        </span>
+      </div>
+
+      {section === 'whatsapp' ? (
+        <WhatsAppTemplateWorkspace />
+      ) : (
+        <FacebookTemplateManager />
+      )}
+    </div>
+  );
+}
+
+export function FacebookTemplateManager() {
   const t = useTranslations('Settings.templates');
   // Meta's category ids (stored as-is) → display label in the UI language.
   const categoryLabel = (category: string) =>

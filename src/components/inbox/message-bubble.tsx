@@ -101,6 +101,18 @@ function TemplateHeader({
       <p className="mt-1 break-words text-sm font-semibold">{header.text}</p>
     );
   }
+  if (header.type === "location") {
+    return (
+      <div className="mt-1 rounded-md border border-border/60 bg-background/30 px-2.5 py-2 text-xs">
+        <p className="font-semibold">
+          {header.location?.name || "Location Pin"}
+        </p>
+        {header.location?.address && (
+          <p className="text-[11px] opacity-80">{header.location.address}</p>
+        )}
+      </div>
+    );
+  }
   if (!header.url) {
     const label =
       header.type === "image"

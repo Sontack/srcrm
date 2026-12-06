@@ -144,6 +144,20 @@ export async function createBroadcast(
     );
   }
   const templateRow = resolvedTemplate.row;
+  if (templateRow?.is_archived) {
+    throw new BroadcastError(
+      'template_archived',
+      'Archived templates cannot be sent in a broadcast.',
+      400
+    );
+  }
+  if (templateRow?.status && templateRow.status !== 'APPROVED') {
+    throw new BroadcastError(
+      'template_not_approved',
+      `Template "${templateRow.name}" is ${templateRow.status}. Only APPROVED templates can be sent.`,
+      400
+    );
+  }
 
   // Resolve each recipient to a contact. Invalid phones are dropped
   // (counted as rejected) rather than aborting the whole broadcast.

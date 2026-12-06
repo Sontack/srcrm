@@ -33,6 +33,7 @@ import {
   handleTemplateWebhookChange,
   isTemplateWebhookField,
 } from '@/lib/whatsapp/template-webhook'
+import { recordTemplateWebhookEvent } from '@/lib/whatsapp/template-history'
 import { applyMessageStatus } from '@/lib/whatsapp/message-status-sync'
 
 // The `after()` callback in POST runs within this route's max duration.
@@ -320,14 +321,13 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
       // needs it to resolve the owning account when the template has
       // no local row yet (#534).
       if (isTemplateWebhookField(change.field)) {
-        await handleTemplateWebhookChange(
-          {
-            field: change.field,
-            value: change.value as unknown,
-            wabaId: entry.id,
-          },
-          supabaseAdmin(),
-        )
+        const templatePayload = {
+          field: change.field,
+          value: change.value as unknown,
+          wabaId: entry.id,
+        }
+        await handleTemplateWebhookChange(templatePayload, supabaseAdmin())
+        await recordTemplateWebhookEvent(templatePayload, supabaseAdmin())
         continue
       }
 
