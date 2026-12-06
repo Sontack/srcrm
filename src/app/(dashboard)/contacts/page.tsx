@@ -176,7 +176,10 @@ export default function ContactsPage() {
         .order('created_at', { ascending: false })
         .range(from, to);
 
-      const searchFilter = contactSearchFilter(term, { includeEmail: true });
+      const searchFilter = contactSearchFilter(term, {
+        includeEmail: true,
+        includeAddress: true,
+      });
       if (searchFilter) query = query.or(searchFilter);
 
       const { data, count: exactCount, error } = await query;
@@ -374,7 +377,7 @@ export default function ContactsPage() {
         name?: string | null;
         phone?: string | null;
         email?: string | null;
-        company?: string | null;
+        address?: string | null;
         tags?: Tag[] | string;
         created_at?: string;
       }
@@ -392,7 +395,7 @@ export default function ContactsPage() {
         if (search.trim()) {
           const pattern = contactSearchPattern(search);
           query = query.or(
-            `name.ilike.${pattern},phone.ilike.${pattern},email.ilike.${pattern},company.ilike.${pattern}`
+            `name.ilike.${pattern},phone.ilike.${pattern},email.ilike.${pattern},address.ilike.${pattern}`
           );
         }
 
@@ -419,7 +422,7 @@ export default function ContactsPage() {
         Name: c.name || '',
         Phone: c.phone || '',
         Email: c.email || '',
-        Company: c.company || '',
+        Address: c.address || '',
         Tags: Array.isArray(c.tags)
           ? c.tags.map((t) => (typeof t === 'string' ? t : t.name)).join(', ')
           : (c.tags || ''),
@@ -685,7 +688,7 @@ export default function ContactsPage() {
               <TableHead className="text-muted-foreground">{t('tableColumns.name')}</TableHead>
               <TableHead className="text-muted-foreground">{t('tableColumns.phone')}</TableHead>
               <TableHead className="text-muted-foreground hidden md:table-cell">{t('tableColumns.email')}</TableHead>
-              <TableHead className="text-muted-foreground hidden lg:table-cell">{t('tableColumns.company')}</TableHead>
+              <TableHead className="text-muted-foreground hidden lg:table-cell">{t('tableColumns.address')}</TableHead>
               <TableHead className="text-muted-foreground hidden md:table-cell">{t('tableColumns.tags')}</TableHead>
               <TableHead className="text-muted-foreground hidden lg:table-cell">{t('tableColumns.createdAt')}</TableHead>
               <TableHead className="text-muted-foreground w-12" />
@@ -750,8 +753,14 @@ export default function ContactsPage() {
                   <TableCell className="text-muted-foreground hidden md:table-cell text-sm">
                     {contact.email || <span className="text-muted-foreground">-</span>}
                   </TableCell>
-                  <TableCell className="text-muted-foreground hidden lg:table-cell text-sm">
-                    {contact.company || <span className="text-muted-foreground">-</span>}
+                  <TableCell className="text-muted-foreground hidden lg:table-cell text-sm max-w-[14rem]">
+                    {contact.address ? (
+                      <span className="block truncate" title={contact.address}>
+                        {contact.address}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">-</span>
+                    )}
                   </TableCell>
                   <TableCell className="hidden md:table-cell">
                     <div className="flex flex-wrap gap-1">
@@ -909,7 +918,10 @@ export default function ContactsPage() {
       <ImportModal
         open={importOpen}
         onOpenChange={setImportOpen}
-        onImported={fetchContacts}
+        onImported={() => {
+          fetchContacts();
+          fetchTags();
+        }}
       />
 
       {/* Custom Fields Manager (admin+) */}

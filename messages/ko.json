@@ -351,8 +351,6 @@
       "filterPending": "대기 중",
       "filterClosed": "닫힘",
       "tags": "태그",
-      "company": "회사",
-      "allCompanies": "전체 회사",
       "clearAll": "모두 지우기",
       "noConversations": "대화를 찾을 수 없습니다",
       "noMessagesYet": "아직 메시지가 없습니다",
@@ -392,7 +390,9 @@
       "hideConversation": "대화 숨기기",
       "unhideConversation": "받은편지함으로 복원",
       "unblockNumber": "번호 차단 해제",
-      "newMessage": "새 메시지"
+      "newMessage": "새 메시지",
+      "address": "주소",
+      "allAddresses": "전체 주소"
     },
     "messageThread": {
       "backToConversations": "대화 목록으로 돌아가기",
@@ -680,7 +680,7 @@
       "selectAllOnPage": "이 페이지의 모든 연락처 선택",
       "importBtn": "가져오기",
       "addContactBtn": "연락처 추가",
-      "searchPlaceholder": "이름, 전화번호, 이메일로 검색...",
+      "searchPlaceholder": "이름, 전화번호, 이메일, 주소로 검색...",
       "filterByTags": "태그로 필터링",
       "clearAll": "모두 지우기",
       "noTagsYet": "아직 태그가 없습니다.",
@@ -691,9 +691,9 @@
         "name": "이름",
         "phone": "전화번호",
         "email": "이메일",
-        "company": "회사",
         "tags": "태그",
-        "createdAt": "생성일"
+        "createdAt": "생성일",
+        "address": "주소"
       },
       "loading": "연락처를 불러오는 중...",
       "noContactsMatch": "필터와 일치하는 연락처가 없습니다.",
@@ -733,8 +733,6 @@
       "phoneHint": "국가 코드를 포함하세요. 예: 미국은 +1",
       "emailLabel": "이메일",
       "emailPlaceholder": "jane@example.com",
-      "companyLabel": "회사",
-      "companyPlaceholder": "Acme Corp",
       "tagsLabel": "태그",
       "tagsPlaceholder": "태그 선택...",
       "noTagsFound": "태그를 찾을 수 없습니다.",
@@ -755,7 +753,9 @@
       "phoneRequired": "전화번호는 필수입니다",
       "phoneNeedsCountryCode": "국가 코드를 포함하세요. 번호는 +로 시작해야 합니다 (예: +14155550123)",
       "notAuthenticated": "인증되지 않았습니다",
-      "notLinkedToAccount": "프로필이 계정에 연결되어 있지 않습니다."
+      "notLinkedToAccount": "프로필이 계정에 연결되어 있지 않습니다.",
+      "addressLabel": "주소",
+      "addressPlaceholder": "예: Satyanarayanpur Bazar (벵골어 또는 영어)"
     },
     "detailView": {
       "tabs": {
@@ -780,7 +780,6 @@
       "name": "이름",
       "phone": "전화번호",
       "email": "이메일",
-      "company": "회사",
       "createdAt": "생성일",
       "customFields": "커스텀 필드",
       "noCustomFields": "정의된 커스텀 필드가 없습니다. 설정에서 만드세요.",
@@ -820,11 +819,13 @@
       "toastTemplateSent": "\"{name}\" 템플릿을 보냈습니다",
       "toastTemplateFailed": "템플릿을 보내지 못했습니다: {reason}",
       "networkError": "네트워크 오류",
-      "newMessageBtn": "새 메시지"
+      "newMessageBtn": "새 메시지",
+      "address": "주소",
+      "addressPlaceholder": "예: Satyanarayanpur Bazar (벵골어 또는 영어)"
     },
     "importModal": {
       "title": "연락처 가져오기",
-      "desc": "필수 <phoneCode>phone</phoneCode> 열이 포함된 CSV를 업로드하세요. 선택 항목: <nameCode>name</nameCode>, <emailCode>email</emailCode>, <companyCode>company</companyCode>, <tagsCode>tags</tagsCode> (쉼표로 구분; 여러 태그가 있는 셀은 따옴표로 묶으세요).",
+      "desc": "필수 <phoneCode>phone</phoneCode> 열이 포함된 CSV를 업로드하세요. 선택 항목: <nameCode>name</nameCode>, <emailCode>email</emailCode>, <addressCode>address</addressCode>, <tagsCode>tags</tagsCode> (쉼표로 구분; 여러 태그가 있는 셀은 따옴표로 묶으세요).",
       "uploadDropzone": "클릭하여 CSV 파일 선택",
       "uploadHint": "브라우저 제한까지 .csv 업로드 가능",
       "rowsReady": "{count}개 행 준비됨",
@@ -850,8 +851,8 @@
         "phone": "전화번호",
         "name": "이름",
         "email": "이메일",
-        "company": "회사",
-        "tags": "태그"
+        "tags": "태그",
+        "address": "주소"
       },
       "cancel": "취소",
       "close": "닫기",
@@ -1199,10 +1200,11 @@
         "fieldMap": {
           "name": "이름",
           "phone": "전화번호",
-          "email": "이메일"
+          "email": "이메일",
+          "address": "주소"
         },
         "sampleName": "홍길동",
-        "sampleCompany": "예시 주식회사"
+        "sampleAddress": "Satyanarayanpur Bazar"
       },
       "scheduleSend": {
         "title": "검토 및 전송",
@@ -1388,9 +1390,9 @@
       "fields": {
         "name": "이름",
         "email": "이메일",
-        "company": "회사",
         "customFields": "커스텀 필드",
-        "unknown": "{id} (알 수 없는 필드)"
+        "unknown": "{id} (알 수 없는 필드)",
+        "address": "주소"
       },
       "agents": {
         "select": "상담원 선택…",

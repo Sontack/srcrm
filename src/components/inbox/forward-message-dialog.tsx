@@ -189,8 +189,8 @@ export function ForwardMessageDialog({
       .filter((c) => {
         const name = c.name?.toLowerCase() ?? "";
         const phone = c.phone?.toLowerCase() ?? "";
-        const co = c.company?.toLowerCase() ?? "";
-        return name.includes(q) || phone.includes(q) || co.includes(q);
+        const addr = c.address?.toLowerCase() ?? "";
+        return name.includes(q) || phone.includes(q) || addr.includes(q);
       })
       .slice(0, 50);
   }, [contacts, conversations, contactSearch]);
@@ -391,9 +391,9 @@ export function ForwardMessageDialog({
                                       </Badge>
                                     )}
                                   </div>
-                                  <div className="text-[11px] text-muted-foreground">
+                                  <div className="text-[11px] text-muted-foreground truncate">
                                     {c.phone}
-                                    {c.company ? ` • ${c.company}` : ""}
+                                    {c.address ? ` • ${c.address}` : ""}
                                   </div>
                                 </div>
                                 {selected && <Check className="h-4 w-4 shrink-0 text-primary" />}

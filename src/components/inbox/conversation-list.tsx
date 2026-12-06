@@ -142,7 +142,7 @@ export function ConversationList({
   const [loading, setLoading] = useState(true);
   const [tags, setTags] = useState<Tag[]>([]);
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
-  const [selectedCompany, setSelectedCompany] = useState<string | null>(null);
+  const [selectedAddress, setSelectedAddress] = useState<string | null>(null);
 
   // Bulk selection & confirmation state
   const [selectionMode, setSelectionMode] = useState(false);
@@ -211,11 +211,11 @@ export function ConversationList({
     setSelectedIds(new Set());
   }, [filter]);
 
-  const companies = useMemo(() => {
+  const addresses = useMemo(() => {
     const set = new Set<string>();
     for (const c of conversations) {
-      const co = c.contact?.company?.trim();
-      if (co) set.add(co);
+      const addr = c.contact?.address?.trim();
+      if (addr) set.add(addr);
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [conversations]);
@@ -258,11 +258,11 @@ export function ConversationList({
       result = sortInboxConversations(result);
     }
 
-    if (selectedTagIds.length > 0 || selectedCompany !== null) {
+    if (selectedTagIds.length > 0 || selectedAddress !== null) {
       result = result.filter((c) =>
         matchesContactFilters(c, {
           tagIds: selectedTagIds,
-          company: selectedCompany,
+          address: selectedAddress,
         }),
       );
     }
@@ -272,13 +272,19 @@ export function ConversationList({
       result = result.filter((c) => {
         const name = c.contact?.name?.toLowerCase() ?? "";
         const phone = c.contact?.phone?.toLowerCase() ?? "";
+        const addr = c.contact?.address?.toLowerCase() ?? "";
         const lastMsg = c.last_message_text?.toLowerCase() ?? "";
-        return name.includes(q) || phone.includes(q) || lastMsg.includes(q);
+        return (
+          name.includes(q) ||
+          phone.includes(q) ||
+          addr.includes(q) ||
+          lastMsg.includes(q)
+        );
       });
     }
 
     return result;
-  }, [conversations, filter, now, search, selectedTagIds, selectedCompany]);
+  }, [conversations, filter, now, search, selectedTagIds, selectedAddress]);
 
   // Manual phone-only blocks (not currently represented by a conversation item in `filtered`)
   const standaloneBlockedNumbers = useMemo(() => {
@@ -307,10 +313,10 @@ export function ConversationList({
 
   const clearContactFilters = useCallback(() => {
     setSelectedTagIds([]);
-    setSelectedCompany(null);
+    setSelectedAddress(null);
   }, []);
 
-  const hasContactFilters = selectedTagIds.length > 0 || selectedCompany !== null;
+  const hasContactFilters = selectedTagIds.length > 0 || selectedAddress !== null;
 
   const handleSearchChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -526,17 +532,17 @@ export function ConversationList({
               </DropdownMenu>
             )}
 
-            {companies.length > 0 && (
+            {addresses.length > 0 && (
               <DropdownMenu>
                 <DropdownMenuTrigger
                   className={cn(
                     "inline-flex h-7 max-w-32 items-center justify-center gap-1 rounded-md px-2 text-xs hover:bg-muted",
-                    selectedCompany
+                    selectedAddress
                       ? "text-primary"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  <span className="truncate">{selectedCompany ?? t("company")}</span>
+                  <span className="truncate">{selectedAddress ?? t("address")}</span>
                   <ChevronDown className="h-3 w-3 shrink-0" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
@@ -544,28 +550,28 @@ export function ConversationList({
                   className="max-h-64 w-56 border-border bg-popover"
                 >
                   <DropdownMenuItem
-                    onClick={() => setSelectedCompany(null)}
+                    onClick={() => setSelectedAddress(null)}
                     className={cn(
                       "text-sm",
-                      selectedCompany === null
+                      selectedAddress === null
                         ? "text-primary"
                         : "text-popover-foreground",
                     )}
                   >
-                    {t("allCompanies")}
+                    {t("allAddresses")}
                   </DropdownMenuItem>
-                  {companies.map((co) => (
+                  {addresses.map((addr) => (
                     <DropdownMenuItem
-                      key={co}
-                      onClick={() => setSelectedCompany(co)}
+                      key={addr}
+                      onClick={() => setSelectedAddress(addr)}
                       className={cn(
                         "text-sm",
-                        selectedCompany === co
+                        selectedAddress === addr
                           ? "text-primary"
                           : "text-popover-foreground",
                       )}
                     >
-                      <span className="truncate">{co}</span>
+                      <span className="truncate">{addr}</span>
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuContent>
@@ -613,12 +619,12 @@ export function ConversationList({
                 </button>
               );
             })}
-            {selectedCompany && (
+            {selectedAddress && (
               <button
-                onClick={() => setSelectedCompany(null)}
+                onClick={() => setSelectedAddress(null)}
                 className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-foreground hover:bg-muted/70"
               >
-                <span className="max-w-24 truncate">{selectedCompany}</span>
+                <span className="max-w-24 truncate">{selectedAddress}</span>
                 <X className="h-3 w-3" />
               </button>
             )}

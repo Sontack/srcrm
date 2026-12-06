@@ -40,15 +40,15 @@ const tag = (id: string, name = id) => ({
 
 describe("matchesContactFilters", () => {
   it("matches everything when no filters are set", () => {
-    const conv = makeConversation({ company: "Acme", tags: [tag("t1")] });
-    expect(matchesContactFilters(conv, { tagIds: [], company: null })).toBe(
+    const conv = makeConversation({ address: "Satyanarayanpur", tags: [tag("t1")] });
+    expect(matchesContactFilters(conv, { tagIds: [], address: null })).toBe(
       true,
     );
     expect(makeConversation(null)).toBeDefined();
     expect(
       matchesContactFilters(makeConversation(null), {
         tagIds: [],
-        company: null,
+        address: null,
       }),
     ).toBe(true);
   });
@@ -56,46 +56,46 @@ describe("matchesContactFilters", () => {
   it("uses OR logic across tags", () => {
     const conv = makeConversation({ tags: [tag("t1"), tag("t2")] });
     expect(
-      matchesContactFilters(conv, { tagIds: ["t2", "t9"], company: null }),
+      matchesContactFilters(conv, { tagIds: ["t2", "t9"], address: null }),
     ).toBe(true);
     expect(
-      matchesContactFilters(conv, { tagIds: ["t9"], company: null }),
+      matchesContactFilters(conv, { tagIds: ["t9"], address: null }),
     ).toBe(false);
   });
 
   it("excludes conversations whose contact has no tags when a tag filter is active", () => {
     const conv = makeConversation({ tags: [] });
     expect(
-      matchesContactFilters(conv, { tagIds: ["t1"], company: null }),
+      matchesContactFilters(conv, { tagIds: ["t1"], address: null }),
     ).toBe(false);
     expect(
       matchesContactFilters(makeConversation(null), {
         tagIds: ["t1"],
-        company: null,
+        address: null,
       }),
     ).toBe(false);
   });
 
-  it("matches company exactly, trimming whitespace", () => {
-    const conv = makeConversation({ company: "  Acme  " });
+  it("matches address exactly, trimming whitespace", () => {
+    const conv = makeConversation({ address: "  Satyanarayanpur  " });
     expect(
-      matchesContactFilters(conv, { tagIds: [], company: "Acme" }),
+      matchesContactFilters(conv, { tagIds: [], address: "Satyanarayanpur" }),
     ).toBe(true);
     expect(
-      matchesContactFilters(conv, { tagIds: [], company: "Other" }),
+      matchesContactFilters(conv, { tagIds: [], address: "Other" }),
     ).toBe(false);
   });
 
-  it("requires both tag and company to match when both are set (AND across facets)", () => {
-    const conv = makeConversation({ company: "Acme", tags: [tag("t1")] });
+  it("requires both tag and address to match when both are set (AND across facets)", () => {
+    const conv = makeConversation({ address: "Satyanarayanpur", tags: [tag("t1")] });
     expect(
-      matchesContactFilters(conv, { tagIds: ["t1"], company: "Acme" }),
+      matchesContactFilters(conv, { tagIds: ["t1"], address: "Satyanarayanpur" }),
     ).toBe(true);
     expect(
-      matchesContactFilters(conv, { tagIds: ["t1"], company: "Other" }),
+      matchesContactFilters(conv, { tagIds: ["t1"], address: "Other" }),
     ).toBe(false);
     expect(
-      matchesContactFilters(conv, { tagIds: ["tX"], company: "Acme" }),
+      matchesContactFilters(conv, { tagIds: ["tX"], address: "Satyanarayanpur" }),
     ).toBe(false);
   });
 });

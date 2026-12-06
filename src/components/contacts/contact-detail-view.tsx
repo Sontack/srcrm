@@ -30,7 +30,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   Phone,
   Mail,
-  Building2,
+  MapPin,
   Copy,
   Check,
   Loader2,
@@ -81,7 +81,7 @@ export function ContactDetailView({
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editEmail, setEditEmail] = useState('');
-  const [editCompany, setEditCompany] = useState('');
+  const [editAddress, setEditAddress] = useState('');
   const [savingDetails, setSavingDetails] = useState(false);
 
   // Tags tab
@@ -120,7 +120,7 @@ export function ContactDetailView({
       setEditName(data.name ?? '');
       setEditPhone(data.phone);
       setEditEmail(data.email ?? '');
-      setEditCompany(data.company ?? '');
+      setEditAddress(data.address ?? '');
     }
     setLoading(false);
   }, [contactId, supabase]);
@@ -228,7 +228,7 @@ export function ContactDetailView({
         name: editName.trim() || null,
         phone: editPhone.trim(),
         email: editEmail.trim() || null,
-        company: editCompany.trim() || null,
+        address: editAddress.trim() || null,
         updated_at: new Date().toISOString(),
       })
       .eq('id', contactId);
@@ -441,10 +441,10 @@ export function ContactDetailView({
                         {contact.email}
                       </span>
                     )}
-                    {contact.company && (
+                    {contact.address && (
                       <span className="flex items-center gap-1">
-                        <Building2 className="size-3" />
-                        {contact.company}
+                        <MapPin className="size-3 shrink-0" />
+                        <span className="break-words">{contact.address}</span>
                       </span>
                     )}
                   </div>
@@ -540,11 +540,13 @@ export function ContactDetailView({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-muted-foreground text-xs">{t('company')}</Label>
-                    <Input
-                      value={editCompany}
-                      onChange={(e) => setEditCompany(e.target.value)}
-                      className="bg-muted border-border text-foreground h-8 text-sm"
+                    <Label className="text-muted-foreground text-xs">{t('address')}</Label>
+                    <Textarea
+                      rows={2}
+                      value={editAddress}
+                      onChange={(e) => setEditAddress(e.target.value)}
+                      placeholder={t('addressPlaceholder')}
+                      className="bg-muted border-border text-foreground text-sm resize-none"
                     />
                   </div>
                   <Button

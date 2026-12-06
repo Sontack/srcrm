@@ -440,7 +440,13 @@ export function analyzeConversationTurn(
     /(?:^|[\s,।?!])(দাম|কত|খরচ|ফি|টাকা|চার্জ)(?:$|[\s,।?!])|\bprice\b|\bfee(s)?\b|\bcost\b|\bcharge(s)?\b|\bkoto\b/i.test(
       customerMessage,
     )
+  const isSelfSharedNameOrAddress =
+    /(?:আমার\s+(?:পুরো\s+)?নাম|আমার\s+(?:নতুন\s+|সঠিক\s+|সম্পূর্ণ\s+)?ঠিকানা|ঠিকানা\s*[:：\-–—=]|my\s+(?:full\s+)?name\s+is|my\s+(?:new\s+|correct\s+|full\s+)?address\s+is|address\s*[:：\-–—=])/i.test(
+      customerMessage,
+    ) &&
+    !/আপনাদের|তোমাদের|দোকান|কোথায়|\byour\b|\bshop\b|\bwhere\b|\?/i.test(customerMessage)
   const asksOwnerOrShop =
+    !isSelfSharedNameOrAddress &&
     /ওনার|মালিক|ঠিকানা|লোকেশন|কখন\s*খোলা|সময়|দোকান|\bowner\b|\baddress\b|\blocation\b|\btiming\b|\bopen\b|\bcontact\b/i.test(
       customerMessage,
     )
@@ -469,7 +475,7 @@ export function analyzeConversationTurn(
   } else if (isServiceNumber) {
     intent = 'service_number'
     confidence = 0.95
-  } else if (contextualEntity && !mentionsServiceWork) {
+  } else if ((contextualEntity || isSelfSharedNameOrAddress) && !mentionsServiceWork) {
     intent = 'contextual_info'
     confidence = 0.94
   } else if (asksOwnerOrShop) {

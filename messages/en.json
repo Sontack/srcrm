@@ -351,8 +351,6 @@
       "filterPending": "Pending",
       "filterClosed": "Closed",
       "tags": "Tags",
-      "company": "Company",
-      "allCompanies": "All companies",
       "clearAll": "Clear all",
       "noConversations": "No conversations found",
       "noMessagesYet": "No messages yet",
@@ -392,7 +390,9 @@
       "hideConversation": "Hide conversation",
       "unhideConversation": "Restore to Inbox",
       "unblockNumber": "Unblock number",
-      "newMessage": "New Message"
+      "newMessage": "New Message",
+      "address": "Address",
+      "allAddresses": "All addresses"
     },
     "messageThread": {
       "backToConversations": "Back to conversations",
@@ -680,7 +680,7 @@
       "selectAllOnPage": "Select all contacts on this page",
       "importBtn": "Import",
       "addContactBtn": "Add Contact",
-      "searchPlaceholder": "Search by name, phone, or email...",
+      "searchPlaceholder": "Search by name, phone, email, or address...",
       "filterByTags": "Filter by tags",
       "clearAll": "Clear all",
       "noTagsYet": "No tags yet.",
@@ -691,9 +691,9 @@
         "name": "Name",
         "phone": "Phone",
         "email": "Email",
-        "company": "Company",
         "tags": "Tags",
-        "createdAt": "Created"
+        "createdAt": "Created",
+        "address": "Address"
       },
       "loading": "Loading contacts...",
       "noContactsMatch": "No contacts match your filters.",
@@ -733,8 +733,6 @@
       "phoneHint": "Include country code, e.g. +1 for US",
       "emailLabel": "Email",
       "emailPlaceholder": "jane@example.com",
-      "companyLabel": "Company",
-      "companyPlaceholder": "Acme Corp",
       "tagsLabel": "Tags",
       "tagsPlaceholder": "Select tags...",
       "noTagsFound": "No tags found.",
@@ -755,7 +753,9 @@
       "phoneRequired": "Phone number is required",
       "phoneNeedsCountryCode": "Include the country code — the number must start with + (e.g. +14155550123)",
       "notAuthenticated": "Not authenticated",
-      "notLinkedToAccount": "Your profile is not linked to an account."
+      "notLinkedToAccount": "Your profile is not linked to an account.",
+      "addressLabel": "Address",
+      "addressPlaceholder": "e.g. Satyanarayanpur Bazar (Bengali or English)"
     },
     "detailView": {
       "tabs": {
@@ -780,7 +780,6 @@
       "name": "Name",
       "phone": "Phone",
       "email": "Email",
-      "company": "Company",
       "createdAt": "Created At",
       "customFields": "Custom Fields",
       "noCustomFields": "No custom fields defined. Create them in Settings.",
@@ -820,11 +819,13 @@
       "toastTemplateSent": "Template \"{name}\" sent",
       "toastTemplateFailed": "Failed to send template: {reason}",
       "networkError": "network error",
-      "newMessageBtn": "New Message"
+      "newMessageBtn": "New Message",
+      "address": "Address",
+      "addressPlaceholder": "e.g. Satyanarayanpur Bazar (Bengali or English)"
     },
     "importModal": {
       "title": "Import Contacts",
-      "desc": "Upload an Excel (.xlsx, .xls) or CSV file with a required <phoneCode>phone</phoneCode> column. Optional: <nameCode>name</nameCode>, <emailCode>email</emailCode>, <companyCode>company</companyCode>, <tagsCode>tags</tagsCode> (comma-separated).",
+      "desc": "Upload an Excel (.xlsx, .xls) or CSV file with a required <phoneCode>phone</phoneCode> column. Optional: <nameCode>name</nameCode>, <emailCode>email</emailCode>, <addressCode>address</addressCode>, <tagsCode>tags</tagsCode> (comma-separated).",
       "uploadDropzone": "Click to choose an Excel (.xlsx, .xls) or CSV file",
       "uploadHint": "Supports .xlsx, .xls, and .csv with auto-detected columns",
       "rowsReady": "{count} row ready",
@@ -850,8 +851,8 @@
         "phone": "Phone",
         "name": "Name",
         "email": "Email",
-        "company": "Company",
-        "tags": "Tags"
+        "tags": "Tags",
+        "address": "Address"
       },
       "cancel": "Cancel",
       "close": "Close",
@@ -1199,10 +1200,11 @@
         "fieldMap": {
           "name": "Name",
           "phone": "Phone",
-          "email": "Email"
+          "email": "Email",
+          "address": "Address"
         },
         "sampleName": "John Doe",
-        "sampleCompany": "Acme Corp"
+        "sampleAddress": "Satyanarayanpur Bazar"
       },
       "scheduleSend": {
         "title": "Review & Send",
@@ -1388,9 +1390,9 @@
       "fields": {
         "name": "Name",
         "email": "Email",
-        "company": "Company",
         "customFields": "Custom fields",
-        "unknown": "{id} (unknown field)"
+        "unknown": "{id} (unknown field)",
+        "address": "Address"
       },
       "agents": {
         "select": "Select an agent…",

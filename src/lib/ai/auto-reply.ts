@@ -5,6 +5,10 @@ import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import { executeAiSkillPipeline } from './skill-engine'
+import {
+  extractContactInfoWithAi,
+  syncExtractedContact,
+} from './contact-extraction'
 import { recordInternalConversationEvent } from '@/lib/inbox/conversation-events'
 import { isRecipientBlocked } from '@/lib/inbox/blocking'
 
@@ -163,6 +167,29 @@ export async function dispatchInboundToAiReply(
         await showTypingIndicator(db, accountId, inboundMessageId)
       }
 
+      // Extract & persist customer name/address (Bengali & English) safely
+      // before generating the reply so unclear addresses can trigger a polite
+      // confirmation prompt without guessing or overwriting existing data.
+      let extractionContextHints: string[] = []
+      try {
+        const extraction = await extractContactInfoWithAi({
+          db,
+          accountId,
+          config,
+          messages,
+        })
+        const syncOutcome = await syncExtractedContact({
+          db,
+          accountId,
+          contactId,
+          configOwnerUserId,
+          extraction,
+        })
+        extractionContextHints = syncOutcome.contextHints
+      } catch (extractErr) {
+        console.warn('[ai auto-reply] contact extraction skipped:', extractErr)
+      }
+
       const pipeline = await executeAiSkillPipeline({
         db,
         accountId,
@@ -172,6 +199,7 @@ export async function dispatchInboundToAiReply(
         source: 'auto_reply',
         conversationId,
         inboundMessageId: inboundMessageId ?? null,
+        extraContextHints: extractionContextHints,
       })
 
       if (pipeline.error) {

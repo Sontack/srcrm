@@ -117,7 +117,7 @@ export interface Contact {
   wa_username?: string | null;
   name?: string;
   email?: string;
-  company?: string;
+  address?: string;
   avatar_url?: string;
   is_blocked?: boolean;
   blocked_at?: string | null;
@@ -230,7 +230,7 @@ export interface BlockedNumber {
   meta_block_error?: string | null;
   created_at: string;
   updated_at: string;
-  contact?: Pick<Contact, 'id' | 'name' | 'phone' | 'company' | 'wa_username'> | null;
+  contact?: Pick<Contact, 'id' | 'name' | 'phone' | 'address' | 'wa_username'> | null;
 }
 
 export interface MessageForward {

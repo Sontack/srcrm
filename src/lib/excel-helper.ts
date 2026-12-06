@@ -5,7 +5,7 @@ export interface ColumnMapping {
   phone: string;
   name?: string;
   email?: string;
-  company?: string;
+  address?: string;
   tags?: string;
 }
 
@@ -15,7 +15,7 @@ export interface ParsedContactRecord {
   phone: string;
   rawPhone: string;
   email?: string;
-  company?: string;
+  address?: string;
   tags: string[];
   customValues: Record<string, string>;
   valid: boolean;
@@ -33,55 +33,80 @@ export interface ParseExcelResult {
   invalidRecords: Array<{ rowNumber: number; raw: Record<string, unknown>; reason: string }>;
 }
 
+/** Preserve Unicode letters and combining marks (e.g. Bengali vowel signs) alongside ASCII digits/letters. */
 function cleanHeader(h: string): string {
-  return h.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return h.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '');
 }
+
+const BENGALI_PHONE_MARKERS = ['ফোন', 'মোবাইল', 'হোয়াটসঅ্যাপ'];
+const BENGALI_NAME_MARKERS = ['নাম', 'গ্রাহকেরনাম', 'কাস্টমারেরনাম'];
+const BENGALI_ADDRESS_MARKERS = ['ঠিকানা', 'ঠিকানাবিবরণ', 'সম্পূর্ণঠিকানা', 'পুরোঠিকানা', 'বাসস্থান', 'গ্রাম'];
+const BENGALI_EMAIL_MARKERS = ['ইমেইল'];
+const BENGALI_TAG_MARKERS = ['ট্যাগ'];
 
 export function autoDetectColumns(headers: string[]): ColumnMapping {
   const mapping: ColumnMapping = { phone: '' };
 
   for (const h of headers) {
     const clean = cleanHeader(h);
+    const trimmedLower = h.trim().toLowerCase();
 
-    if (!mapping.phone && (
-      clean.includes('phone') ||
-      clean.includes('mobile') ||
-      clean.includes('whatsapp') ||
-      clean.includes('contact') ||
-      clean.includes('number') ||
-      clean.includes('cell') ||
-      clean.includes('tel')
-    )) {
-      mapping.phone = h;
-    } else if (!mapping.name && (
-      clean.includes('name') ||
-      clean.includes('customer') ||
-      clean.includes('client') ||
-      clean === 'contact'
-    )) {
-      mapping.name = h;
-    } else if (!mapping.tags && (
-      clean.includes('tag') ||
-      clean.includes('category') ||
-      clean.includes('group') ||
-      clean.includes('label')
-    )) {
-      mapping.tags = h;
-    } else if (!mapping.email && (
-      clean.includes('email') ||
-      clean.includes('mail')
-    )) {
+    if (
+      !mapping.email &&
+      (clean.includes('email') ||
+        clean.includes('mail') ||
+        BENGALI_EMAIL_MARKERS.some((m) => clean.includes(m)))
+    ) {
       mapping.email = h;
-    } else if (!mapping.company && (
-      clean.includes('company') ||
-      clean.includes('business') ||
-      clean.includes('org')
-    )) {
-      mapping.company = h;
+    } else if (
+      !mapping.tags &&
+      (clean.includes('tag') ||
+        clean.includes('category') ||
+        clean.includes('group') ||
+        clean.includes('label') ||
+        BENGALI_TAG_MARKERS.some((m) => clean.includes(m)))
+    ) {
+      mapping.tags = h;
+    } else if (
+      !mapping.address &&
+      (clean.includes('address') ||
+        clean === 'addr' ||
+        clean === 'location' ||
+        trimmedLower.includes('ঠিকানা') ||
+        BENGALI_ADDRESS_MARKERS.some((m) => clean.includes(m)))
+    ) {
+      mapping.address = h;
+    } else if (
+      !mapping.phone &&
+      clean !== 'contactname' &&
+      (clean.includes('phone') ||
+        clean.includes('mobile') ||
+        clean.includes('whatsapp') ||
+        clean === 'contact' ||
+        clean.includes('contactnumber') ||
+        clean.includes('contactno') ||
+        clean.includes('number') ||
+        clean.includes('cell') ||
+        clean.includes('tel') ||
+        BENGALI_PHONE_MARKERS.some((m) => clean.includes(m)))
+    ) {
+      mapping.phone = h;
+    } else if (
+      !mapping.name &&
+      (clean === 'contactname' ||
+        clean === 'customername' ||
+        clean === 'clientname' ||
+        clean === 'fullname' ||
+        clean.includes('name') ||
+        clean.includes('customer') ||
+        clean.includes('client') ||
+        BENGALI_NAME_MARKERS.some((m) => clean.includes(m)))
+    ) {
+      mapping.name = h;
     }
   }
 
-  // Fallback: if no phone column detected, check if any column name has digits in sample or first column
+  // Fallback: if no phone column detected, use the first column
   if (!mapping.phone && headers.length > 0) {
     mapping.phone = headers[0];
   }
@@ -144,7 +169,7 @@ export function parseExcelOrCsv(
     const rawPhoneVal = activeMapping.phone ? String(row[activeMapping.phone] ?? '').trim() : '';
     const nameVal = activeMapping.name ? String(row[activeMapping.name] ?? '').trim() : undefined;
     const emailVal = activeMapping.email ? String(row[activeMapping.email] ?? '').trim() : undefined;
-    const companyVal = activeMapping.company ? String(row[activeMapping.company] ?? '').trim() : undefined;
+    const addressVal = activeMapping.address ? String(row[activeMapping.address] ?? '').trim() : undefined;
     const tagsVal = activeMapping.tags ? String(row[activeMapping.tags] ?? '').trim() : '';
 
     const tags = tagsVal
@@ -163,7 +188,7 @@ export function parseExcelOrCsv(
         phone: rawPhoneVal,
         rawPhone: rawPhoneVal,
         email: emailVal || undefined,
-        company: companyVal || undefined,
+        address: addressVal || undefined,
         tags,
         customValues: {},
         valid: false,
@@ -182,7 +207,7 @@ export function parseExcelOrCsv(
         phone: norm.e164,
         rawPhone: rawPhoneVal,
         email: emailVal || undefined,
-        company: companyVal || undefined,
+        address: addressVal || undefined,
         tags,
         customValues: {},
         valid: false,
@@ -201,7 +226,7 @@ export function parseExcelOrCsv(
         h !== activeMapping.phone &&
         h !== activeMapping.name &&
         h !== activeMapping.email &&
-        h !== activeMapping.company &&
+        h !== activeMapping.address &&
         h !== activeMapping.tags
       ) {
         const val = String(row[h] ?? '').trim();
@@ -215,7 +240,7 @@ export function parseExcelOrCsv(
       phone: norm.e164,
       rawPhone: rawPhoneVal,
       email: emailVal || undefined,
-      company: companyVal || undefined,
+      address: addressVal || undefined,
       tags,
       customValues,
       valid: true,

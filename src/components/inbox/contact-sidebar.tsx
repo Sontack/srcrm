@@ -7,6 +7,7 @@ import type { Contact, Deal, ContactNote, Tag } from "@/types";
 import {
   Phone,
   Mail,
+  MapPin,
   Copy,
   Check,
   Tag as TagIcon,
@@ -268,8 +269,11 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
             <h3 className="mt-3 text-sm font-semibold text-foreground">
               {displayName}
             </h3>
-            {contact.company && (
-              <p className="text-xs text-muted-foreground">{contact.company}</p>
+            {contact.address && (
+              <p className="mt-1 flex items-start justify-center gap-1 text-xs text-muted-foreground">
+                <MapPin className="mt-0.5 h-3 w-3 shrink-0" />
+                <span className="break-words">{contact.address}</span>
+              </p>
             )}
           </div>
 

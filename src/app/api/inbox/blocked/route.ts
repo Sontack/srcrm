@@ -12,7 +12,7 @@ export async function GET() {
     const { supabase, accountId } = await requireRole('viewer')
     const { data, error } = await supabase
       .from('blocked_numbers')
-      .select('*, contact:contacts(id, name, phone, company, wa_username)')
+      .select('*, contact:contacts(id, name, phone, address, wa_username)')
       .eq('account_id', accountId)
       .order('blocked_at', { ascending: false })
 

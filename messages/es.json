@@ -351,8 +351,6 @@
       "filterPending": "Pendientes",
       "filterClosed": "Cerradas",
       "tags": "Etiquetas",
-      "company": "Empresa",
-      "allCompanies": "Todas las empresas",
       "clearAll": "Limpiar todo",
       "noConversations": "No se encontraron conversaciones",
       "noMessagesYet": "Aún no hay mensajes",
@@ -392,7 +390,9 @@
       "hideConversation": "Ocultar conversación",
       "unhideConversation": "Restaurar a la bandeja",
       "unblockNumber": "Desbloquear número",
-      "newMessage": "Nuevo mensaje"
+      "newMessage": "Nuevo mensaje",
+      "address": "Dirección",
+      "allAddresses": "Todas las direcciones"
     },
     "messageThread": {
       "backToConversations": "Volver a las conversaciones",
@@ -680,7 +680,7 @@
       "selectAllOnPage": "Seleccionar todos los contactos de esta página",
       "importBtn": "Importar",
       "addContactBtn": "Agregar contacto",
-      "searchPlaceholder": "Buscar por nombre, teléfono o correo...",
+      "searchPlaceholder": "Buscar por nombre, teléfono, correo o dirección...",
       "filterByTags": "Filtrar por etiquetas",
       "clearAll": "Limpiar todo",
       "noTagsYet": "Aún no hay etiquetas.",
@@ -691,9 +691,9 @@
         "name": "Nombre",
         "phone": "Teléfono",
         "email": "Correo",
-        "company": "Empresa",
         "tags": "Etiquetas",
-        "createdAt": "Creado"
+        "createdAt": "Creado",
+        "address": "Dirección"
       },
       "loading": "Cargando contactos...",
       "noContactsMatch": "Ningún contacto coincide con tus filtros.",
@@ -733,8 +733,6 @@
       "phoneHint": "Incluye el código de país, p. ej. +52 para México",
       "emailLabel": "Correo electrónico",
       "emailPlaceholder": "maria@example.com",
-      "companyLabel": "Empresa",
-      "companyPlaceholder": "Acme S.A.",
       "tagsLabel": "Etiquetas",
       "tagsPlaceholder": "Selecciona etiquetas...",
       "noTagsFound": "No se encontraron etiquetas.",
@@ -755,7 +753,9 @@
       "phoneRequired": "El número de teléfono es obligatorio",
       "phoneNeedsCountryCode": "Incluye el código de país — el número debe empezar con + (p. ej. +5215512345678)",
       "notAuthenticated": "No autenticado",
-      "notLinkedToAccount": "Tu perfil no está vinculado a una cuenta."
+      "notLinkedToAccount": "Tu perfil no está vinculado a una cuenta.",
+      "addressLabel": "Dirección",
+      "addressPlaceholder": "ej. Calle Principal 123 (Bengalí o Inglés)"
     },
     "detailView": {
       "tabs": {
@@ -780,7 +780,6 @@
       "name": "Nombre",
       "phone": "Teléfono",
       "email": "Correo electrónico",
-      "company": "Empresa",
       "createdAt": "Fecha de creación",
       "customFields": "Campos personalizados",
       "noCustomFields": "No hay campos personalizados definidos. Créalos en Configuración.",
@@ -820,11 +819,13 @@
       "toastTemplateSent": "Plantilla \"{name}\" enviada",
       "toastTemplateFailed": "Error al enviar la plantilla: {reason}",
       "networkError": "error de red",
-      "newMessageBtn": "Nuevo mensaje"
+      "newMessageBtn": "Nuevo mensaje",
+      "address": "Dirección",
+      "addressPlaceholder": "ej. Calle Principal 123 (Bengalí o Inglés)"
     },
     "importModal": {
       "title": "Importar contactos",
-      "desc": "Sube un CSV con una columna <phoneCode>phone</phoneCode> obligatoria. Opcionales: <nameCode>name</nameCode>, <emailCode>email</emailCode>, <companyCode>company</companyCode>, <tagsCode>tags</tagsCode> (separadas por comas; pon entre comillas las celdas con varias etiquetas).",
+      "desc": "Sube un CSV con una columna <phoneCode>phone</phoneCode> obligatoria. Opcionales: <nameCode>name</nameCode>, <emailCode>email</emailCode>, <addressCode>address</addressCode>, <tagsCode>tags</tagsCode> (separadas por comas; pon entre comillas las celdas con varias etiquetas).",
       "uploadDropzone": "Haz clic para elegir un archivo CSV",
       "uploadHint": ".csv hasta el límite de tu navegador",
       "rowsReady": "{count} fila lista",
@@ -850,8 +851,8 @@
         "phone": "Teléfono",
         "name": "Nombre",
         "email": "Correo",
-        "company": "Empresa",
-        "tags": "Etiquetas"
+        "tags": "Etiquetas",
+        "address": "Dirección"
       },
       "cancel": "Cancelar",
       "close": "Cerrar",
@@ -1199,10 +1200,11 @@
         "fieldMap": {
           "name": "Nombre",
           "phone": "Teléfono",
-          "email": "Correo"
+          "email": "Correo",
+          "address": "Dirección"
         },
         "sampleName": "Juan Pérez",
-        "sampleCompany": "Empresa Ejemplo S.A."
+        "sampleAddress": "Satyanarayanpur Bazar"
       },
       "scheduleSend": {
         "title": "Revisar y enviar",
@@ -1388,9 +1390,9 @@
       "fields": {
         "name": "Nombre",
         "email": "Correo",
-        "company": "Empresa",
         "customFields": "Campos personalizados",
-        "unknown": "{id} (campo desconocido)"
+        "unknown": "{id} (campo desconocido)",
+        "address": "Dirección"
       },
       "agents": {
         "select": "Selecciona un agente…",

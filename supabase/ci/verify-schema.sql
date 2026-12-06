@@ -163,6 +163,13 @@ BEGIN
     RAISE EXCEPTION 'anon can execute dashboard_overview — migration 059 grants are wrong';
   END IF;
 
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'contacts' AND column_name = 'address'
+  ) THEN
+    RAISE EXCEPTION 'contacts.address column is missing — migration 067 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

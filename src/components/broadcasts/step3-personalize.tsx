@@ -54,6 +54,7 @@ const contactFields = [
   { value: 'name', labelKey: 'name' },
   { value: 'phone', labelKey: 'phone' },
   { value: 'email', labelKey: 'email' },
+  { value: 'address', labelKey: 'address' },
 ];
 
 const SAMPLE_CONTACT: Contact = {
@@ -63,7 +64,7 @@ const SAMPLE_CONTACT: Contact = {
   name: 'John Doe',
   phone: '+1234567890',
   email: 'john@example.com',
-  company: 'Acme Corp',
+  address: 'Satyanarayanpur Bazar',
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
 };
@@ -197,7 +198,7 @@ export function Step3Personalize({
     const contact = firstContact ?? {
       ...SAMPLE_CONTACT,
       name: t('personalize.sampleName'),
-      company: t('personalize.sampleCompany'),
+      address: t('personalize.sampleAddress'),
     };
     const customValues = firstContact
       ? firstContactCustomValues
@@ -217,7 +218,7 @@ export function Step3Personalize({
             name: contact.name,
             phone: contact.phone,
             email: contact.email,
-            company: contact.company,
+            address: contact.address,
           };
           replacement = fieldMap[mapping.value] ?? placeholder;
         } else if (mapping.type === 'custom_field' && mapping.value) {

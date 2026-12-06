@@ -60,6 +60,17 @@ describe('contactSearchFilter', () => {
   it("finds O'Brien", () => {
     expect(contactSearchFilter("O'Brien")).toBe("name.ilike.*O'Brien*");
   });
+
+  it('preserves Bengali combining marks and includes address when requested', () => {
+    expect(
+      contactSearchFilter('সত্যনারায়ণপুর বাজার', {
+        includeEmail: true,
+        includeAddress: true,
+      })
+    ).toBe(
+      'name.ilike.*সত্যনারায়ণপুর বাজার*,email.ilike.*সত্যনারায়ণপুর বাজার*,address.ilike.*সত্যনারায়ণপুর বাজার*'
+    );
+  });
 });
 
 describe('phoneSearchDigits', () => {

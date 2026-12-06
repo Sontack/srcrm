@@ -450,7 +450,7 @@ function updateStep() {
     step_type: "update_contact_field",
     position: 0,
     parent_step_id: null,
-    step_config: { field: "company", value: "pwned-by-automation" },
+    step_config: { field: "address", value: "pwned-by-automation" },
   };
 }
 

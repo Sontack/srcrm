@@ -144,7 +144,7 @@ export async function POST(req: Request) {
         phone: norm.e164,
         name: contactData.name || null,
         email: contactData.email || null,
-        company: contactData.company || null,
+        address: contactData.address || contactData.company || null,
         updated_at: new Date().toISOString(),
       };
 

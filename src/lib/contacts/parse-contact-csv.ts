@@ -1,13 +1,13 @@
 /**
- * CSV parsing for the contacts import modal. Shared + unit-tested so
- * tag-column handling stays aligned with phone/name/email/company.
+ * CSV parsing for the contacts import modal & broadcast CSV audience.
+ * Shared + unit-tested so tag-column and address-column handling stays aligned.
  */
 
 export interface ParsedContactRow {
   phone: string;
   name?: string;
   email?: string;
-  company?: string;
+  address?: string;
   /** Tag names from the optional `tags` column (comma/semicolon separated). */
   tagNames: string[];
 }
@@ -42,8 +42,8 @@ export interface ParseContactCsvResult {
   hasPhoneColumn: boolean;
   /** True when the CSV header includes a `tags` column. */
   hasTagsColumn: boolean;
-  /** True when the CSV header includes a `company` column. */
-  hasCompanyColumn: boolean;
+  /** True when the CSV header includes an `address` column. */
+  hasAddressColumn: boolean;
 }
 
 export function parseContactCsv(text: string): ParseContactCsvResult {
@@ -53,7 +53,7 @@ export function parseContactCsv(text: string): ParseContactCsvResult {
       rows: [],
       hasPhoneColumn: false,
       hasTagsColumn: false,
-      hasCompanyColumn: false,
+      hasAddressColumn: false,
     };
   }
 
@@ -61,20 +61,24 @@ export function parseContactCsv(text: string): ParseContactCsvResult {
     .split(',')
     .map((h) => h.trim().toLowerCase().replace(/["']/g, ''));
 
-  const phoneIdx = headers.indexOf('phone');
+  const phoneIdx = headers.findIndex((h) =>
+    ['phone', 'mobile', 'whatsapp', 'ফোন', 'মোবাইল'].includes(h)
+  );
   if (phoneIdx === -1) {
     return {
       rows: [],
       hasPhoneColumn: false,
       hasTagsColumn: false,
-      hasCompanyColumn: false,
+      hasAddressColumn: false,
     };
   }
 
-  const nameIdx = headers.indexOf('name');
-  const emailIdx = headers.indexOf('email');
-  const companyIdx = headers.indexOf('company');
-  const tagsIdx = headers.indexOf('tags');
+  const nameIdx = headers.findIndex((h) => ['name', 'full name', 'নাম'].includes(h));
+  const emailIdx = headers.findIndex((h) => ['email', 'ইমেইল'].includes(h));
+  const addressIdx = headers.findIndex((h) =>
+    ['address', 'full address', 'ঠিকানা', 'ঠিকানা বিবরণ'].includes(h)
+  );
+  const tagsIdx = headers.findIndex((h) => ['tags', 'tag', 'ট্যাগ'].includes(h));
 
   const rows: ParsedContactRow[] = [];
 
@@ -83,12 +87,6 @@ export function parseContactCsv(text: string): ParseContactCsvResult {
     if (!line) continue;
 
     const values = parseCsvLine(line);
-    // A row with no usable phone is pushed through rather than dropped
-    // here — dedupeByPhone (shared with the webhook/manual-form paths)
-    // already treats an empty normalized key as invalid, and counting
-    // it there means the import result can tell the user "N contacts
-    // had no phone" instead of the row just vanishing with the total
-    // row count silently short of what's actually in the file.
     const phone = values[phoneIdx]?.replace(/["']/g, '').trim() ?? '';
 
     rows.push({
@@ -101,9 +99,9 @@ export function parseContactCsv(text: string): ParseContactCsvResult {
         emailIdx >= 0
           ? values[emailIdx]?.replace(/["']/g, '').trim() || undefined
           : undefined,
-      company:
-        companyIdx >= 0
-          ? values[companyIdx]?.replace(/["']/g, '').trim() || undefined
+      address:
+        addressIdx >= 0
+          ? values[addressIdx]?.replace(/["']/g, '').trim() || undefined
           : undefined,
       tagNames:
         tagsIdx >= 0 ? parseTagCell(values[tagsIdx]?.replace(/["']/g, '')) : [],
@@ -114,7 +112,7 @@ export function parseContactCsv(text: string): ParseContactCsvResult {
     rows,
     hasPhoneColumn: true,
     hasTagsColumn: tagsIdx >= 0,
-    hasCompanyColumn: companyIdx >= 0,
+    hasAddressColumn: addressIdx >= 0,
   };
 }
 

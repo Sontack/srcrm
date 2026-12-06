@@ -25,28 +25,28 @@ describe('parseTagCell', () => {
 });
 
 describe('parseContactCsv', () => {
-  it('parses optional tags column', () => {
-    const csv = `phone,name,tags
-+15551234567,Alice,"VIP, Lead"
-+15559876543,Bob,Customer`;
+  it('parses optional tags and address columns including Bengali text', () => {
+    const csv = `phone,name,address,tags
++919876543210,সুমন মণ্ডল,সত্যনারায়ণপুর বাজার,"VIP, Lead"
++15559876543,Bob,Satyanarayanpur Bazar,Customer`;
 
     expect(parseContactCsv(csv)).toEqual({
       hasPhoneColumn: true,
       hasTagsColumn: true,
-      hasCompanyColumn: false,
+      hasAddressColumn: true,
       rows: [
         {
-          phone: '+15551234567',
-          name: 'Alice',
+          phone: '+919876543210',
+          name: 'সুমন মণ্ডল',
           email: undefined,
-          company: undefined,
+          address: 'সত্যনারায়ণপুর বাজার',
           tagNames: ['VIP', 'Lead'],
         },
         {
           phone: '+15559876543',
           name: 'Bob',
           email: undefined,
-          company: undefined,
+          address: 'Satyanarayanpur Bazar',
           tagNames: ['Customer'],
         },
       ],
@@ -64,25 +64,25 @@ describe('parseContactCsv', () => {
       phone: '',
       name: 'Bob',
       email: undefined,
-      company: undefined,
+      address: undefined,
       tagNames: [],
     });
   });
 
-  it('returns empty tagNames when tags column is absent', () => {
+  it('returns empty tagNames when tags and address columns are absent', () => {
     const csv = `phone,name
 +15551234567,Alice`;
 
     expect(parseContactCsv(csv)).toEqual({
       hasPhoneColumn: true,
       hasTagsColumn: false,
-      hasCompanyColumn: false,
+      hasAddressColumn: false,
       rows: [
         {
           phone: '+15551234567',
           name: 'Alice',
           email: undefined,
-          company: undefined,
+          address: undefined,
           tagNames: [],
         },
       ],

@@ -173,6 +173,8 @@ export async function executeAiSkillPipeline(args: {
   forcedSkill?: AiSkill | null
   /** Whether to record this run into ai_skill_executions (default: true). */
   recordExecution?: boolean
+  /** Extra context hints (e.g. extracted customer name/address state). */
+  extraContextHints?: string[]
 }): Promise<SkillPipelineResult> {
   const {
     db,
@@ -185,6 +187,7 @@ export async function executeAiSkillPipeline(args: {
     inboundMessageId = null,
     forcedSkill = null,
     recordExecution = true,
+    extraContextHints = [],
   } = args
 
   const startedAt = Date.now()
@@ -296,12 +299,17 @@ export async function executeAiSkillPipeline(args: {
 
   const skillsPromptSection = formatSkillsPromptSection(selectedSkills)
 
+  const combinedContextHints = [
+    ...analysis.contextHints,
+    ...extraContextHints,
+  ]
+
   const systemPrompt = buildSystemPrompt({
     userPrompt: config.systemPrompt,
     mode,
     knowledge: kbResult.excerpts,
     skillsPromptSection,
-    contextHints: analysis.contextHints,
+    contextHints: combinedContextHints,
     conflictResolutions,
   })
 

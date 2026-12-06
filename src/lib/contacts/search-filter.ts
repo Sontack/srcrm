@@ -2,7 +2,7 @@ const PHONE_LIKE_SEARCH = /^[\d\s+\-().]+$/;
 const MIN_PHONE_SEARCH_DIGITS = 3;
 
 export function sanitizeContactSearch(raw: string): string {
-  return raw.replace(/[^\p{L}\p{N} +@.\-_']/gu, '').trim();
+  return raw.replace(/[^\p{L}\p{M}\p{N} +@.\-_']/gu, '').trim();
 }
 
 export function phoneSearchDigits(raw: string): string | null {
@@ -25,11 +25,12 @@ export function contactSearchPattern(rawSearch: string): string | null {
 
 export interface ContactSearchOptions {
   includeEmail?: boolean;
+  includeAddress?: boolean;
 }
 
 export function contactSearchFilter(
   rawSearch: string,
-  { includeEmail = false }: ContactSearchOptions = {}
+  { includeEmail = false, includeAddress = false }: ContactSearchOptions = {}
 ): string | null {
   const search = sanitizeContactSearch(rawSearch);
   if (!search) return null;
@@ -39,5 +40,6 @@ export function contactSearchFilter(
   if (digits) conditions.push(`phone.ilike.*${digits}*`);
   else if (/\d/.test(search)) conditions.push(`phone.ilike.*${textPattern}*`);
   if (includeEmail) conditions.push(`email.ilike.*${textPattern}*`);
+  if (includeAddress) conditions.push(`address.ilike.*${textPattern}*`);
   return conditions.join(',');
 }

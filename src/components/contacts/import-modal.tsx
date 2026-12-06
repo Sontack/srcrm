@@ -7,6 +7,7 @@ import {
   isUniqueViolation,
   normalizeKey,
 } from '@/lib/contacts/dedupe';
+import { fetchAllPages } from '@/lib/supabase/paged-query';
 import {
   parseExcelOrCsv,
   generateErrorReportCsv,
@@ -249,15 +250,20 @@ export function ImportModal({
       // Valid records from parser
       const validRecords = parsedData.records.filter((r) => r.valid);
 
-      // 1) Skip numbers already in this account
-      const { data: existingRows } = await supabase
-        .from('contacts')
-        .select('phone_normalized')
-        .eq('account_id', accountId);
+      // 1) Skip numbers already in this account (paginated past PostgREST's 1000-row cap)
+      const existingRows = await fetchAllPages<{ phone_normalized: string | null }>(
+        (from, to) =>
+          supabase
+            .from('contacts')
+            .select('phone_normalized')
+            .eq('account_id', accountId)
+            .order('id')
+            .range(from, to)
+      );
 
       const existing = new Set(
-        (existingRows ?? [])
-          .map((r) => (r as { phone_normalized: string | null }).phone_normalized)
+        existingRows
+          .map((r) => r.phone_normalized)
           .filter((p): p is string => !!p)
       );
 
@@ -296,7 +302,7 @@ export function ImportModal({
           phone: r.phone,
           name: r.name || null,
           email: r.email || null,
-          company: r.company || null,
+          address: r.address || null,
         }));
 
         const { data, error } = await supabase
@@ -438,7 +444,7 @@ export function ImportModal({
 
   const validRecords = parsedData?.records.filter((r) => r.valid) ?? [];
   const preview = validRecords.slice(0, PREVIEW_LIMIT);
-  const previewHasCompany = !!userMapping.company;
+  const previewHasAddress = !!userMapping.address;
   const previewHasTags = !!userMapping.tags;
 
   const tagStats = useMemo(() => {
@@ -468,7 +474,7 @@ export function ImportModal({
                   phoneCode: (chunks) => `<code class="rounded bg-muted px-1 py-0.5 text-[11px] text-muted-foreground">${chunks}</code>`,
                   nameCode: (chunks) => `<code class="rounded bg-muted px-1 py-0.5 text-[11px] text-muted-foreground">${chunks}</code>`,
                   emailCode: (chunks) => `<code class="rounded bg-muted px-1 py-0.5 text-[11px] text-muted-foreground">${chunks}</code>`,
-                  companyCode: (chunks) => `<code class="rounded bg-muted px-1 py-0.5 text-[11px] text-muted-foreground">${chunks}</code>`,
+                  addressCode: (chunks) => `<code class="rounded bg-muted px-1 py-0.5 text-[11px] text-muted-foreground">${chunks}</code>`,
                   tagsCode: (chunks) => `<code class="rounded bg-muted px-1 py-0.5 text-[11px] text-muted-foreground">${chunks}</code>`,
                 }),
               }}
@@ -618,12 +624,12 @@ export function ImportModal({
 
                     <div>
                       <label className="text-[11px] font-medium text-muted-foreground">
-                        Company / Org
+                        Address (English / Bengali)
                       </label>
                       <select
-                        aria-label="Company or Organization column"
-                        value={userMapping.company || '__NONE__'}
-                        onChange={(e) => handleMappingChange('company', e.target.value)}
+                        aria-label="Address column"
+                        value={userMapping.address || '__NONE__'}
+                        onChange={(e) => handleMappingChange('address', e.target.value)}
                         className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                       >
                         <option value="__NONE__">— None —</option>
@@ -719,9 +725,9 @@ export function ImportModal({
                         <th className="px-3 py-2 text-left font-medium whitespace-nowrap text-muted-foreground">
                           {t('columns.email')}
                         </th>
-                        {previewHasCompany && (
+                        {previewHasAddress && (
                           <th className="px-3 py-2 text-left font-medium whitespace-nowrap text-muted-foreground">
-                            {t('columns.company')}
+                            {t('columns.address')}
                           </th>
                         )}
                         {previewHasTags && (
@@ -756,11 +762,11 @@ export function ImportModal({
                               maxWidth="max-w-[10rem]"
                             />
                           </td>
-                          {previewHasCompany && (
+                          {previewHasAddress && (
                             <td className="px-3 py-2 text-muted-foreground">
                               <PreviewCell
-                                value={row.company || '—'}
-                                maxWidth="max-w-[7rem]"
+                                value={row.address || '—'}
+                                maxWidth="max-w-[11rem]"
                               />
                             </td>
                           )}

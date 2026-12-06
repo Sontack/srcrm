@@ -30,7 +30,7 @@ export type {
 /**
  * Variable mapping — each template placeholder (by key, usually "1",
  * "2", …) is resolved at send time. `field` maps to a built-in contact
- * field (name/phone/email/company); `custom_field` maps to a
+ * field (name/phone/email/address); `custom_field` maps to a
  * contact_custom_values.value row keyed by the custom_fields.id stored
  * in `value`.
  */
@@ -140,7 +140,7 @@ export function resolveVariables(
         name: contact.name,
         phone: contact.phone,
         email: contact.email,
-        company: contact.company,
+        address: contact.address,
       };
       return fieldMap[v.value] ?? '';
     }
