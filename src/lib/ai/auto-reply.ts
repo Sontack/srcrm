@@ -11,6 +11,7 @@ import {
 } from './contact-extraction'
 import { recordInternalConversationEvent } from '@/lib/inbox/conversation-events'
 import { isRecipientBlocked } from '@/lib/inbox/blocking'
+import { expireHumanTakeoverIfTimedOut } from './human-takeover-timeout'
 
 const inFlightInbounds = new Set<string>()
 import {
@@ -95,7 +96,7 @@ export async function dispatchInboundToAiReply(
 
     const { data: conv, error: convErr } = await db
       .from('conversations')
-      .select('assigned_agent_id, ai_autoreply_disabled, ai_reply_count, handling_mode, is_blocked')
+      .select('assigned_agent_id, ai_autoreply_disabled, ai_reply_count, handling_mode, is_blocked, last_human_activity_at, takeover_notified_at, updated_at')
       .eq('id', conversationId)
       .maybeSingle()
     if (convErr || !conv) {
@@ -111,17 +112,35 @@ export async function dispatchInboundToAiReply(
       return
     }
 
-    // When an operator manually took over the conversation, handling_mode is 'human'
-    // or ai_autoreply_disabled is true.
-    if (conv.handling_mode === 'human' || conv.ai_autoreply_disabled) {
-      console.log(`[ai auto-reply] Paused: conversation ${conversationId} is currently assigned to human operator (ai_autoreply_disabled: ${conv.ai_autoreply_disabled}, handling_mode: ${conv.handling_mode})`)
-      return
-    }
+    const isHumanPaused =
+      conv.handling_mode === 'human' ||
+      Boolean(conv.ai_autoreply_disabled) ||
+      Boolean(conv.assigned_agent_id && conv.handling_mode !== 'ai')
 
-    // If assigned to a human and handling_mode is not explicitly 'ai', honor human ownership
-    if (conv.assigned_agent_id && conv.handling_mode !== 'ai') {
-      console.log(`[ai auto-reply] Paused: conversation ${conversationId} is assigned to agent ${conv.assigned_agent_id}`)
-      return
+    if (isHumanPaused) {
+      // Backend 3-minute human operator inactivity check: even if the CRM browser
+      // was closed, an inbound customer message after >= 3 minutes of human
+      // inactivity atomically returns the conversation to AI mode and handles
+      // this message normally with zero extra handover messages.
+      const timeoutRes = await expireHumanTakeoverIfTimedOut(db, {
+        conversationId,
+        accountId,
+      })
+
+      if (!timeoutRes.expiredIds.includes(conversationId)) {
+        if (conv.handling_mode === 'human' || conv.ai_autoreply_disabled) {
+          console.log(`[ai auto-reply] Paused: conversation ${conversationId} is currently assigned to human operator (ai_autoreply_disabled: ${conv.ai_autoreply_disabled}, handling_mode: ${conv.handling_mode})`)
+        } else {
+          console.log(`[ai auto-reply] Paused: conversation ${conversationId} is assigned to agent ${conv.assigned_agent_id}`)
+        }
+        return
+      }
+
+      // Expired — continue immediately in AI mode with reset cap for fresh cycle.
+      conv.handling_mode = 'ai'
+      conv.ai_autoreply_disabled = false
+      conv.assigned_agent_id = null
+      conv.ai_reply_count = 0
     }
 
     // Per-conversation reply cap check

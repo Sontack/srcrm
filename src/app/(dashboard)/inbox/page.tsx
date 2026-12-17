@@ -17,6 +17,7 @@ import type {
 } from "@/types";
 import { toast } from "sonner";
 import { useRealtime } from "@/hooks/use-realtime";
+import { useNotifications } from "@/hooks/use-notifications";
 import { ConversationList } from "@/components/inbox/conversation-list";
 import { parseInboxFilter } from "@/lib/inbox/inbox-filters";
 import { MessageThread } from "@/components/inbox/message-thread";
@@ -75,6 +76,14 @@ function InboxPageInner() {
   const [resyncToken, setResyncToken] = useState(0);
   const [blockedNumbers, setBlockedNumbers] = useState<BlockedNumber[]>([]);
   const [startChatOpen, setStartChatOpen] = useState(false);
+  const { markConversationRead } = useNotifications();
+
+  // Whenever an agent opens a WhatsApp conversation (by click or notification
+  // deep-link), automatically mark only that conversation's notifications as READ.
+  useEffect(() => {
+    if (!activeConversation?.id) return;
+    void markConversationRead(activeConversation.id);
+  }, [activeConversation?.id, markConversationRead]);
 
   const fetchBlockedNumbers = useCallback(async () => {
     try {

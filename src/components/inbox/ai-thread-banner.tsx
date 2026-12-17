@@ -202,7 +202,7 @@ export function AiThreadBanner({
           <div className="min-w-0">
             <p className="font-medium text-foreground">Human Operator Active</p>
             <p className="truncate text-xs text-muted-foreground">
-              AI auto-reply is currently paused. Click Return to AI to restore automatic replies.
+              AI auto-reply is paused and automatically resumes after 3 min of inactivity (or click Return to AI).
             </p>
           </div>
         </div>

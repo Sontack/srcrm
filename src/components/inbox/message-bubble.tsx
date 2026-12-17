@@ -196,7 +196,7 @@ function MessageContent({
   switch (message.content_type) {
     case "text":
       return (
-        <p className="whitespace-pre-wrap break-words text-sm">
+        <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed">
           <LinkifyText text={message.content_text ?? ""} isAgent={isAgent} />
         </p>
       );
@@ -447,15 +447,12 @@ export function MessageBubble({
         />
         <div
           className={cn(
-            "mt-1 flex items-center gap-1",
-            isAgent ? "justify-end" : "justify-start",
+            "mt-1.5 flex items-center gap-1.5",
+            isAgent ? "justify-end" : "justify-end",
           )}
         >
-          {/* AI badge — only on replies the auto-reply bot generated
-              (always outbound, so it sits on the primary fill). Lets
-              agents tell an AI reply from their own / a Flow's at a
-              glance. */}
-          {message.ai_generated && (
+          {/* Sender identity indicator: AI vs Human Operator */}
+          {message.ai_generated ? (
             <span
               className="inline-flex items-center gap-0.5 rounded-full bg-primary-foreground/20 px-1.5 py-px text-[9px] font-semibold uppercase leading-none tracking-wide text-primary-foreground"
               title={t("aiBadgeTitle")}
@@ -463,15 +460,15 @@ export function MessageBubble({
               <Sparkles className="h-2.5 w-2.5" />
               {t("aiBadge")}
             </span>
-          )}
+          ) : isAgent ? (
+            <span className="text-[9px] font-medium uppercase tracking-wide text-primary-foreground/75">
+              You
+            </span>
+          ) : null}
           <span
             className={cn(
               "text-[10px]",
-              // Outbound bubbles sit on the primary fill, so the
-              // timestamp must read against that (not the neutral
-              // foreground) — otherwise it goes low-contrast in light
-              // mode. Inbound bubbles use the muted surface.
-              isAgent ? "text-primary-foreground/70" : "text-muted-foreground",
+              isAgent ? "text-primary-foreground/75" : "text-muted-foreground",
             )}
           >
             {time}

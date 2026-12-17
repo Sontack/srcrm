@@ -5,6 +5,7 @@ import {
   DEFAULT_INACTIVE_HIDE_DAYS,
   runAutoHideInactiveSweep,
 } from '@/lib/inbox/conversation-management'
+import { expireHumanTakeoverIfTimedOut } from '@/lib/ai/human-takeover-timeout'
 
 function secretsMatch(supplied: string, expected: string): boolean {
   const a = Buffer.from(supplied)
@@ -42,15 +43,21 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const result = await runAutoHideInactiveSweep(
-    supabaseAdmin(),
-    null,
-    DEFAULT_INACTIVE_HIDE_DAYS,
-  )
+  const admin = supabaseAdmin()
+  const [takeoverTimeoutResult, autoHideResult] = await Promise.all([
+    expireHumanTakeoverIfTimedOut(admin),
+    runAutoHideInactiveSweep(
+      admin,
+      null,
+      DEFAULT_INACTIVE_HIDE_DAYS,
+    ),
+  ])
 
   return NextResponse.json({
     ok: true,
     inactiveDays: DEFAULT_INACTIVE_HIDE_DAYS,
-    ...result,
+    returnedToAiCount: takeoverTimeoutResult.expiredIds.length,
+    returnedToAiConversationIds: takeoverTimeoutResult.expiredIds,
+    ...autoHideResult,
   })
 }

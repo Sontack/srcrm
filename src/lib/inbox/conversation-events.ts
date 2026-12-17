@@ -4,6 +4,7 @@ import { engineSendText } from '@/lib/flows/meta-send'
 export type ConversationEventType =
   | 'human_takeover_activated'
   | 'returned_to_ai'
+  | 'human_inactivity_returned_to_ai'
   | 'takeover_request_dismissed'
   | 'customer_requested_takeover'
 

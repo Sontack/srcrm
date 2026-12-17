@@ -288,20 +288,57 @@ export function MessageThread({
       return;
     }
     let cancelled = false;
-    fetch(`/api/ai/autoreply/${convId}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data && Array.isArray(data.events)) {
+    const syncEventsAndTakeover = async () => {
+      try {
+        const res = await fetch(`/api/ai/autoreply/${convId}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (cancelled || !data) return;
+        if (Array.isArray(data.events)) {
           setInternalEvents(data.events as InternalConversationEvent[]);
         }
-      })
-      .catch(() => {
+        if (data.returnedToAi) {
+          onConversationUpdate?.(convId, {
+            ai_autoreply_disabled: false,
+            handling_mode: "ai",
+            assigned_agent_id: undefined,
+            ai_handoff_summary: null,
+            last_human_activity_at: null,
+          });
+        }
+      } catch {
         // non-fatal
-      });
+      }
+    };
+
+    void syncEventsAndTakeover();
+
+    // When Human Operator mode is active in an open thread, ask the backend every
+    // 20 seconds whether the 3-minute database inactivity timeout has elapsed so the
+    // banner & timeline update immediately when the timeout triggers.
+    const isHumanPaused =
+      conversation?.handling_mode === "human" ||
+      Boolean(conversation?.ai_autoreply_disabled);
+    const interval = isHumanPaused
+      ? setInterval(() => {
+          void syncEventsAndTakeover();
+        }, 20_000)
+      : null;
+
     return () => {
       cancelled = true;
+      if (interval) clearInterval(interval);
     };
-  }, [conversation?.id, resyncToken, eventsVersion]);
+  }, [
+    conversation?.id,
+    conversation?.handling_mode,
+    conversation?.ai_autoreply_disabled,
+    resyncToken,
+    eventsVersion,
+    onConversationUpdate,
+  ]);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     return () => {
@@ -679,10 +716,11 @@ export function MessageThread({
           return;
         }
 
-        // Success — when human operator sends, pause AI auto-reply locally
+        // Success — when human operator sends, pause AI auto-reply locally & reset 3-min timer
         onConversationUpdate?.(conversation.id, {
           ai_autoreply_disabled: true,
           handling_mode: "human",
+          last_human_activity_at: new Date().toISOString(),
         });
         onUpdateMessage(tempId, confirmedSendUpdate(payload));
       } catch (err) {
@@ -752,6 +790,7 @@ export function MessageThread({
         onConversationUpdate?.(conversation.id, {
           ai_autoreply_disabled: true,
           handling_mode: "human",
+          last_human_activity_at: new Date().toISOString(),
         });
         onUpdateMessage(tempId, confirmedSendUpdate(data));
       } catch (err) {
@@ -810,6 +849,7 @@ export function MessageThread({
         onConversationUpdate?.(conversation.id, {
           ai_autoreply_disabled: true,
           handling_mode: "human",
+          last_human_activity_at: new Date().toISOString(),
         });
         onUpdateMessage(tempId, confirmedSendUpdate(data));
       } catch (err) {
@@ -904,6 +944,7 @@ export function MessageThread({
         onConversationUpdate?.(conversation.id, {
           ai_autoreply_disabled: true,
           handling_mode: "human",
+          last_human_activity_at: new Date().toISOString(),
         });
         onUpdateMessage(tempId, confirmedSendUpdate(payload));
       } catch (err) {
@@ -1509,7 +1550,7 @@ export function MessageThread({
       ) : null}
 
       {/* Messages Area */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 pt-6 pb-8">
         {loading ? (
           <div className="flex items-center justify-center py-12">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
@@ -1544,7 +1585,7 @@ export function MessageThread({
                   </span>
                 </div>
                 {/* Messages */}
-                <div className="space-y-2">
+                <div className="space-y-3">
                   {group.messages.map((msg) => {
                     // Historical internal CRM takeover notices previously saved in `messages`
                     if (msg.content_text && isInternalCrmSystemMessage(msg.content_text)) {

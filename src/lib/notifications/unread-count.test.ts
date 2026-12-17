@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { notificationsAccountFilter, unreadCountChange } from "./unread-count";
+import {
+  notificationsAccountFilter,
+  sortNotifications,
+  unreadCountChange,
+} from "./unread-count";
 
 const ACCOUNT = "acc-current";
 const OTHER = "acc-previous";
@@ -54,5 +58,47 @@ describe("unreadCountChange", () => {
     expect(
       unreadCountChange({ eventType: "DELETE", new: {}, old: { id: "n1" } }, ACCOUNT),
     ).toEqual({ kind: "refetch" });
+  });
+
+  it("increments when a read notification is marked unread again and ignores duplicate read updates", () => {
+    expect(
+      unreadCountChange(
+        {
+          eventType: "UPDATE",
+          new: { account_id: ACCOUNT, read_at: null },
+          old: { read_at: "2026-10-16T00:00:00Z" },
+        },
+        ACCOUNT,
+      ),
+    ).toEqual({ kind: "delta", delta: 1 });
+
+    expect(
+      unreadCountChange(
+        {
+          eventType: "UPDATE",
+          new: { account_id: ACCOUNT, read_at: "2026-10-16T00:05:00Z" },
+          old: { read_at: "2026-10-16T00:00:00Z" },
+        },
+        ACCOUNT,
+      ),
+    ).toEqual({ kind: "delta", delta: 0 });
+  });
+});
+
+describe("sortNotifications", () => {
+  it("places all unread notifications first (newest first), then read notifications (newest first)", () => {
+    const items = [
+      { id: "r-old", read_at: "2026-12-17T08:00:00Z", created_at: "2026-12-17T07:00:00Z" },
+      { id: "u-older", read_at: null, created_at: "2026-12-17T06:00:00Z" },
+      { id: "r-new", read_at: "2026-12-17T09:30:00Z", created_at: "2026-12-17T09:00:00Z" },
+      { id: "u-newest", read_at: null, created_at: "2026-12-17T10:00:00Z" },
+    ];
+
+    expect(sortNotifications(items).map((i) => i.id)).toEqual([
+      "u-newest",
+      "u-older",
+      "r-new",
+      "r-old",
+    ]);
   });
 });

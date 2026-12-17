@@ -47,6 +47,7 @@ export function NotificationBell({ className }: { className?: string }) {
     markingAll,
     reload,
     markRead,
+    markConversationRead,
     markAllRead,
   } = useNotifications();
   const [open, setOpen] = useState(false);
@@ -60,6 +61,9 @@ export function NotificationBell({ className }: { className?: string }) {
   const handleNotificationClick = (n: Notification) => {
     if (!n.read_at) {
       void markRead(n.id);
+      if (n.conversation_id) {
+        void markConversationRead(n.conversation_id);
+      }
     }
     setOpen(false);
     if (n.conversation_id) {

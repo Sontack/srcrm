@@ -9,6 +9,8 @@ const mockNotificationsState = {
   markingAll: false,
   reload: vi.fn(async () => {}),
   markRead: vi.fn(async () => {}),
+  markUnread: vi.fn(async () => {}),
+  markConversationRead: vi.fn(async () => {}),
   markAllRead: vi.fn(async () => {}),
 };
 

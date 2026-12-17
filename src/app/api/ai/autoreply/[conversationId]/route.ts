@@ -9,6 +9,7 @@ import {
   resolveBusinessDisplayName,
   sendTakeoverCustomerNotification,
 } from '@/lib/inbox/conversation-events'
+import { expireHumanTakeoverIfTimedOut } from '@/lib/ai/human-takeover-timeout'
 
 const t = getT('Api')
 
@@ -60,8 +61,16 @@ export async function GET(_request: Request, { params }: Params) {
     }
 
     const admin = supabaseAdmin()
+    const sweep = await expireHumanTakeoverIfTimedOut(admin, {
+      conversationId,
+      accountId,
+    })
     const events = await listInternalConversationEvents(admin, accountId, conversationId)
-    return NextResponse.json({ events })
+    return NextResponse.json({
+      events,
+      expiredConversationIds: sweep.expiredIds,
+      returnedToAi: sweep.expiredIds.includes(conversationId),
+    })
   } catch (err) {
     return toErrorResponse(err)
   }
@@ -205,6 +214,7 @@ export async function POST(request: Request, { params }: Params) {
         ai_autoreply_disabled: true,
         handling_mode: 'human',
         ai_handoff_summary: null,
+        last_human_activity_at: new Date().toISOString(),
       }
       if (assignToMe) {
         updatePayload.assigned_agent_id = userId
@@ -302,6 +312,7 @@ export async function POST(request: Request, { params }: Params) {
         assigned_agent_id: null,
         ai_reply_count: 0,
         ai_handoff_summary: null,
+        last_human_activity_at: null,
       })
       .eq('id', conversationId)
       .eq('account_id', accountId)

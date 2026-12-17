@@ -8,6 +8,7 @@ import {
   maybeRunAccountAutoHide,
 } from '@/lib/inbox/conversation-management'
 import { blockTarget, unblockTarget } from '@/lib/inbox/blocking'
+import { expireHumanTakeoverIfTimedOut } from '@/lib/ai/human-takeover-timeout'
 import type { ConversationStatus } from '@/types'
 
 const VALID_ACTIONS = new Set([
@@ -28,12 +29,18 @@ const VALID_STATUSES = new Set<ConversationStatus>(['open', 'pending', 'closed']
 export async function GET() {
   try {
     const { accountId } = await requireRole('viewer')
-    const sweep = await maybeRunAccountAutoHide(supabaseAdmin(), accountId)
+    const admin = supabaseAdmin()
+    const [sweep, takeoverSweep] = await Promise.all([
+      maybeRunAccountAutoHide(admin, accountId),
+      expireHumanTakeoverIfTimedOut(admin, { accountId }),
+    ])
     return NextResponse.json({
       ok: true,
       swept: Boolean(sweep),
       hiddenCount: sweep?.hiddenCount ?? 0,
       hiddenConversationIds: sweep?.hiddenConversationIds ?? [],
+      returnedToAiCount: takeoverSweep.expiredIds.length,
+      returnedToAiConversationIds: takeoverSweep.expiredIds,
     })
   } catch (error) {
     return toErrorResponse(error)

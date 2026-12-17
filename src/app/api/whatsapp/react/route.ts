@@ -13,6 +13,7 @@ import {
   removeBusinessReaction,
   setBusinessReaction,
 } from '@/lib/inbox/business-reaction';
+import { touchHumanActivityIfInHumanMode } from '@/lib/ai/human-takeover-timeout';
 
 const t = getT('Api');
 
@@ -162,6 +163,9 @@ export async function POST(request: Request) {
         );
       }
     }
+
+    // Operator reaction counts as active human presence in Human Operator mode
+    await touchHumanActivityIfInHumanMode(supabase, targetMessage.conversation_id);
 
     return NextResponse.json({ success: true });
   } catch (error) {

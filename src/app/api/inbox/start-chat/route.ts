@@ -373,6 +373,7 @@ export async function POST(request: Request) {
           is_hidden: false,
           ai_autoreply_disabled: true,
           handling_mode: 'human',
+          last_human_activity_at: new Date().toISOString(),
         })
         .eq('id', conversation.id)
 

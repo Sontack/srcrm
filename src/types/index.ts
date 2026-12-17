@@ -203,6 +203,8 @@ export interface Conversation {
   ai_reply_count?: number;
   ai_handoff_summary?: string | null;
   handling_mode?: 'ai' | 'human' | string;
+  last_human_activity_at?: string | null;
+  takeover_notified_at?: string | null;
   /** Smart Conversation Management (migration 066) */
   is_hidden?: boolean;
   hidden_type?: ConversationHiddenType | null;
@@ -267,7 +269,7 @@ export interface Notification {
   actor_user_id?: string;
   title: string;
   body?: string;
-  read_at?: string;
+  read_at?: string | null;
   created_at: string;
 }
 
@@ -594,7 +596,7 @@ export interface BroadcastRecipient {
   status: RecipientStatus;
   sent_at?: string;
   delivered_at?: string;
-  read_at?: string;
+  read_at?: string | null;
   replied_at?: string;
   error_message?: string;
   /**
