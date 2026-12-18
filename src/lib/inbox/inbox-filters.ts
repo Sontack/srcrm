@@ -17,8 +17,25 @@ export type InboxFilter = (typeof INBOX_FILTERS)[number];
 
 const FILTER_SET = new Set<string>(INBOX_FILTERS);
 
+export const INBOX_FILTER_STORAGE_KEY = "wacrm:inbox:active-filter";
+
 export function parseInboxFilter(raw: string | null | undefined): InboxFilter {
   return raw && FILTER_SET.has(raw) ? (raw as InboxFilter) : "all";
+}
+
+export function buildInboxUrl(options: {
+  filter?: InboxFilter | null;
+  conversationId?: string | null;
+}): string {
+  const params = new URLSearchParams();
+  if (options.filter && FILTER_SET.has(options.filter)) {
+    params.set("filter", options.filter);
+  }
+  if (options.conversationId) {
+    params.set("c", options.conversationId);
+  }
+  const qs = params.toString();
+  return qs ? `/inbox?${qs}` : "/inbox";
 }
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;

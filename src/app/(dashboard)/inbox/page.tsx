@@ -19,7 +19,12 @@ import { toast } from "sonner";
 import { useRealtime } from "@/hooks/use-realtime";
 import { useNotifications } from "@/hooks/use-notifications";
 import { ConversationList } from "@/components/inbox/conversation-list";
-import { parseInboxFilter } from "@/lib/inbox/inbox-filters";
+import {
+  buildInboxUrl,
+  INBOX_FILTER_STORAGE_KEY,
+  parseInboxFilter,
+  type InboxFilter,
+} from "@/lib/inbox/inbox-filters";
 import { MessageThread } from "@/components/inbox/message-thread";
 import { ContactSidebar } from "@/components/inbox/contact-sidebar";
 import { StartNewChatDialog } from "@/components/inbox/start-new-chat-dialog";
@@ -127,6 +132,52 @@ function InboxPageInner() {
    * below reconciles to the stored value right after mount instead.
    */
   const [contactPanelOpen, setContactPanelOpen] = useState(true);
+  const urlFilterParam = searchParams.get("filter");
+  const [activeFilter, setActiveFilter] = useState<InboxFilter>(() =>
+    parseInboxFilter(urlFilterParam),
+  );
+
+  useEffect(() => {
+    if (urlFilterParam !== null) {
+      const parsed = parseInboxFilter(urlFilterParam);
+      setActiveFilter(parsed);
+      try {
+        localStorage.setItem(INBOX_FILTER_STORAGE_KEY, parsed);
+      } catch {
+        // ignore storage errors
+      }
+      return;
+    }
+    try {
+      const saved = localStorage.getItem(INBOX_FILTER_STORAGE_KEY);
+      if (saved) {
+        const parsed = parseInboxFilter(saved);
+        setActiveFilter(parsed);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [urlFilterParam]);
+
+  const handleFilterChange = useCallback(
+    (nextFilter: InboxFilter) => {
+      setActiveFilter(nextFilter);
+      try {
+        localStorage.setItem(INBOX_FILTER_STORAGE_KEY, nextFilter);
+      } catch {
+        // ignore storage errors
+      }
+      router.replace(
+        buildInboxUrl({
+          filter: nextFilter,
+          conversationId: activeConversation?.id ?? null,
+        }),
+        { scroll: false },
+      );
+    },
+    [activeConversation?.id, router],
+  );
+
   useEffect(() => {
     try {
       const stored = localStorage.getItem(CONTACT_PANEL_STORAGE_KEY);
@@ -548,23 +599,29 @@ function InboxPageInner() {
       // Reflect the selection in the URL so a refresh lands the user
       // back in the same thread, and so copy-paste links work. Use
       // replace() to avoid polluting browser history with every click.
-      router.replace(`/inbox?c=${conv.id}`, { scroll: false });
+      router.replace(
+        buildInboxUrl({
+          filter: activeFilter,
+          conversationId: conv.id,
+        }),
+        { scroll: false },
+      );
     },
-    [activeConversation?.id, router]
+    [activeConversation?.id, activeFilter, router]
   );
 
   // Mobile "back" — deselect the conversation so the list pane comes
-  // back. Also clears the ?c= param so a refresh lands on the list
-  // instead of re-opening the thread the user just backed out of.
+  // back while preserving the currently active status filter.
   const handleCloseConversation = useCallback(() => {
     setActiveConversation(null);
     setActiveContact(null);
     setMessages([]);
-    // Clearing the ref lets the deep-link auto-selector fire again if
-    // the user later visits /inbox?c=<same-id> — desirable UX.
     autoSelectedForDeepLinkRef.current = null;
-    router.replace("/inbox", { scroll: false });
-  }, [router]);
+    router.replace(
+      buildInboxUrl({ filter: activeFilter }),
+      { scroll: false },
+    );
+  }, [activeFilter, router]);
 
 
   const handleMessagesLoaded = useCallback(
@@ -824,7 +881,8 @@ function InboxPageInner() {
             conversations={conversations}
             onConversationsLoaded={handleConversationsLoaded}
             resyncToken={resyncToken}
-            initialFilter={parseInboxFilter(searchParams.get("filter"))}
+            activeFilter={activeFilter}
+            onFilterChange={handleFilterChange}
             onManageAction={handleManageAction}
             blockedNumbers={blockedNumbers}
             onManualBlockPhone={handleManualBlockPhone}
@@ -886,7 +944,16 @@ function InboxPageInner() {
         open={startChatOpen}
         onOpenChange={setStartChatOpen}
         onChatStarted={({ conversationId }) => {
-          router.replace(`/inbox?c=${conversationId}&filter=open`, { scroll: false });
+          setActiveFilter("open");
+          try {
+            localStorage.setItem(INBOX_FILTER_STORAGE_KEY, "open");
+          } catch {
+            // ignore
+          }
+          router.replace(
+            buildInboxUrl({ filter: "open", conversationId }),
+            { scroll: false },
+          );
           void handleSelectConversationById(conversationId);
         }}
       />

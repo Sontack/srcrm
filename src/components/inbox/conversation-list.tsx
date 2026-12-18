@@ -66,7 +66,8 @@ interface ConversationListProps {
   conversations: Conversation[];
   onConversationsLoaded: (conversations: Conversation[]) => void;
   resyncToken?: number;
-  initialFilter?: InboxFilter;
+  activeFilter?: InboxFilter;
+  onFilterChange?: (filter: InboxFilter) => void;
   onManageAction?: (
     conversationIds: string[],
     action: "hide" | "unhide" | "block" | "unblock" | "set_status",
@@ -95,7 +96,8 @@ export function ConversationList({
   conversations,
   onConversationsLoaded,
   resyncToken = 0,
-  initialFilter = "all",
+  activeFilter,
+  onFilterChange,
   onManageAction,
   blockedNumbers = [],
   onManualBlockPhone,
@@ -106,6 +108,7 @@ export function ConversationList({
 
   const PRIMARY_TABS: { label: string; value: InboxFilter }[] = useMemo(
     () => [
+      { label: t("filterAll"), value: "all" },
       { label: t("filterOpen"), value: "open" },
       { label: t("filterPending"), value: "pending" },
       { label: t("filterClosed"), value: "closed" },
@@ -117,7 +120,6 @@ export function ConversationList({
 
   const SECONDARY_FILTERS: { label: string; value: InboxFilter }[] = useMemo(
     () => [
-      { label: t("filterAll"), value: "all" },
       { label: t("filterUnread"), value: "unread" },
       { label: t("filterWaiting"), value: "waiting" },
       { label: t("filterUnassigned"), value: "unassigned" },
@@ -127,11 +129,19 @@ export function ConversationList({
   );
 
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<InboxFilter>(initialFilter);
+  const [uncontrolledFilter, setUncontrolledFilter] = useState<InboxFilter>("all");
+  const filter: InboxFilter = activeFilter ?? uncontrolledFilter;
 
-  useEffect(() => {
-    setFilter(initialFilter);
-  }, [initialFilter]);
+  const selectFilter = useCallback(
+    (nextFilter: InboxFilter) => {
+      if (onFilterChange) {
+        onFilterChange(nextFilter);
+      } else {
+        setUncontrolledFilter(nextFilter);
+      }
+    },
+    [onFilterChange],
+  );
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -382,44 +392,126 @@ export function ConversationList({
   const selectedIdArray = Array.from(selectedIds);
 
   return (
-    <div className="flex h-full w-full flex-col border-r border-border bg-card lg:w-80 xl:w-[21rem] 2xl:w-96">
-      {/* Top Status Filter Tabs + Search + Secondary Filters */}
-      <div className="space-y-2.5 border-b border-border p-3">
-        {/* Primary WhatsApp Business Status Tabs (Open -> Pending -> Closed -> Hidden -> Blocked) */}
+    <div className="flex h-full w-full flex-col border-r border-border bg-card lg:w-[330px] xl:w-[356px] 2xl:w-[380px]">
+      {/* WhatsApp-style Chats Top Header */}
+      <div className="flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-border px-3.5 py-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <h1 className="text-base font-semibold tracking-tight text-foreground truncate">
+            Chats
+          </h1>
+          {counts.unread > 0 && (
+            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary/15 px-1.5 text-[11px] font-semibold tabular-nums text-primary">
+              {counts.unread}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onManageAction && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectionMode((prev) => !prev);
+                setSelectedIds(new Set());
+              }}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors",
+                selectionMode
+                  ? "border-primary bg-primary/15 text-primary"
+                  : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+              title={t("bulkSelect")}
+            >
+              <CheckSquare className="h-3.5 w-3.5" />
+              <span>{selectionMode ? t("done") : t("select")}</span>
+            </button>
+          )}
+          {onNewMessage && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={onNewMessage}
+              title={t("newMessage")}
+              className="h-8 shrink-0 gap-1.5 rounded-full px-3 text-xs font-semibold shadow-sm"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+              <span>{t("newMessage")}</span>
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Status Filter Tabs + Search + Secondary Filters */}
+      <div className="space-y-2.5 border-b border-border px-3 py-2.5">
+        {/* Search Input */}
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={handleSearchChange}
+            placeholder={t("searchPlaceholder")}
+            className="h-9 rounded-xl border-border/70 bg-muted/70 pl-9 pr-8 text-sm text-foreground placeholder-muted-foreground focus:border-primary/50"
+          />
+          {search.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground hover:bg-background/60 hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Horizontal WhatsApp-style Status Filter Tabs — single active selection */}
         <div
           role="tablist"
           aria-label="Inbox conversation status filters"
-          className="grid grid-cols-5 gap-1"
+          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {PRIMARY_TABS.map((tab) => {
             const count =
               tab.value === "blocked" ? blockedTabCount : counts[tab.value];
             const isActiveTab = filter === tab.value;
+
+            const activeClasses =
+              tab.value === "blocked"
+                ? "border-rose-600 bg-rose-600 text-white shadow-sm ring-2 ring-rose-500/25"
+                : tab.value === "hidden"
+                  ? "border-orange-600 bg-orange-600 text-white shadow-sm ring-2 ring-orange-500/25"
+                  : tab.value === "pending"
+                    ? "border-amber-500 bg-amber-500 text-white shadow-sm ring-2 ring-amber-500/25"
+                    : tab.value === "closed"
+                      ? "border-slate-700 bg-slate-700 text-white dark:border-slate-200 dark:bg-slate-200 dark:text-slate-900 shadow-sm ring-2 ring-slate-500/25"
+                      : tab.value === "open"
+                        ? "border-emerald-600 bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-500/25"
+                        : "border-primary bg-primary text-primary-foreground shadow-sm ring-2 ring-primary/25";
+
             return (
               <button
                 key={tab.value}
                 type="button"
                 role="tab"
                 aria-selected={isActiveTab}
-                onClick={() => setFilter(tab.value)}
+                data-filter-tab={tab.value}
+                data-active={isActiveTab ? "true" : "false"}
+                onClick={() => selectFilter(tab.value)}
                 className={cn(
-                  "flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1.5 text-[10px] xl:text-[11px] font-medium transition-colors",
+                  "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all duration-150",
                   isActiveTab
-                    ? tab.value === "blocked"
-                      ? "border-rose-500 bg-rose-500/20 text-rose-200 ring-1 ring-rose-500/40"
-                      : tab.value === "hidden"
-                        ? "border-amber-500 bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/40"
-                        : "border-primary bg-primary text-primary-foreground shadow-sm"
+                    ? activeClasses
                     : "border-border/70 bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
-                <span className="truncate max-w-full">{tab.label}</span>
+                <span>{tab.label}</span>
                 <span
                   className={cn(
-                    "rounded-full px-1.5 py-0 text-[10px] font-semibold",
-                    isActiveTab && tab.value !== "blocked" && tab.value !== "hidden"
-                      ? "bg-primary-foreground/20 text-primary-foreground"
-                      : "bg-background/60 text-foreground",
+                    "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums",
+                    isActiveTab
+                      ? tab.value === "closed"
+                        ? "bg-white/20 text-white dark:bg-slate-900/15 dark:text-slate-900"
+                        : "bg-white/20 text-white"
+                      : "bg-background/80 text-foreground/80",
                   )}
                 >
                   {count}
@@ -429,60 +521,39 @@ export function ConversationList({
           })}
         </div>
 
-        {/* Search Input + New Message shortcut */}
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={handleSearchChange}
-              placeholder={t("searchPlaceholder")}
-              className="border-border bg-muted pl-9 text-sm text-foreground placeholder-muted-foreground focus:border-primary/50"
-            />
-          </div>
-          {onNewMessage && (
-            <Button
-              type="button"
-              size="sm"
-              onClick={onNewMessage}
-              title={t("newMessage")}
-              className="h-9 shrink-0 gap-1.5 px-2.5 text-xs"
-            >
-              <MessageSquarePlus className="h-4 w-4" />
-              <span className="hidden sm:inline">{t("newMessage")}</span>
-            </Button>
-          )}
-        </div>
-
-        {/* Secondary Views + Tags + Company + Bulk Select Toggle */}
+        {/* Secondary Smart Views + Tags + Address */}
         <div className="flex flex-wrap items-center justify-between gap-1">
           <div className="flex flex-wrap items-center gap-1">
             <DropdownMenu>
               <DropdownMenuTrigger
                 className={cn(
-                  "inline-flex h-7 items-center justify-center gap-1 rounded-md px-2 text-xs hover:bg-muted",
+                  "inline-flex h-7 items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors",
                   secondaryActive
-                    ? "bg-primary/10 text-primary"
-                    : "text-muted-foreground hover:text-foreground",
+                    ? "border-primary/40 bg-primary/15 text-primary shadow-xs"
+                    : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
-                <span>{secondaryActive?.label ?? t("moreFilters")}</span>
+                <span>
+                  {secondaryActive
+                    ? `${secondaryActive.label} (${counts[secondaryActive.value]})`
+                    : t("moreFilters")}
+                </span>
                 <ChevronDown className="h-3 w-3" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="border-border bg-popover">
+              <DropdownMenuContent align="start" className="w-48 border-border bg-popover">
                 {SECONDARY_FILTERS.map((opt) => (
                   <DropdownMenuItem
                     key={opt.value}
-                    onClick={() => setFilter(opt.value)}
+                    onClick={() => selectFilter(opt.value)}
                     className={cn(
                       "flex items-center justify-between gap-4 text-sm",
                       filter === opt.value
-                        ? "text-primary"
+                        ? "font-medium text-primary"
                         : "text-popover-foreground",
                     )}
                   >
                     <span>{opt.label}</span>
-                    <span className="text-xs text-muted-foreground">
+                    <span className="text-xs tabular-nums text-muted-foreground">
                       {counts[opt.value]}
                     </span>
                   </DropdownMenuItem>
@@ -494,9 +565,9 @@ export function ConversationList({
               <DropdownMenu>
                 <DropdownMenuTrigger
                   className={cn(
-                    "inline-flex h-7 items-center justify-center gap-1 rounded-md px-2 text-xs hover:bg-muted",
+                    "inline-flex h-7 items-center justify-center gap-1 rounded-full px-2.5 text-xs hover:bg-muted",
                     selectedTagIds.length > 0
-                      ? "text-primary"
+                      ? "bg-primary/10 font-medium text-primary"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -536,9 +607,9 @@ export function ConversationList({
               <DropdownMenu>
                 <DropdownMenuTrigger
                   className={cn(
-                    "inline-flex h-7 max-w-32 items-center justify-center gap-1 rounded-md px-2 text-xs hover:bg-muted",
+                    "inline-flex h-7 max-w-32 items-center justify-center gap-1 rounded-full px-2.5 text-xs hover:bg-muted",
                     selectedAddress
-                      ? "text-primary"
+                      ? "bg-primary/10 font-medium text-primary"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -578,26 +649,6 @@ export function ConversationList({
               </DropdownMenu>
             )}
           </div>
-
-          {onManageAction && (
-            <button
-              type="button"
-              onClick={() => {
-                setSelectionMode((prev) => !prev);
-                setSelectedIds(new Set());
-              }}
-              className={cn(
-                "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors",
-                selectionMode
-                  ? "bg-primary/15 text-primary"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
-              )}
-              title={t("bulkSelect")}
-            >
-              <CheckSquare className="h-3.5 w-3.5" />
-              <span>{selectionMode ? t("done") : t("select")}</span>
-            </button>
-          )}
         </div>
 
         {hasContactFilters && (
@@ -640,17 +691,17 @@ export function ConversationList({
 
       {/* Dedicated Hidden View Info Strip */}
       {filter === "hidden" && (
-        <div className="flex items-start gap-2 border-b border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-          <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+        <div className="flex items-start gap-2 border-b border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+          <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
           <span>{t("hiddenViewBanner")}</span>
         </div>
       )}
 
       {/* Dedicated Blocked View Management Strip */}
       {filter === "blocked" && (
-        <div className="flex items-center justify-between gap-2 border-b border-rose-500/25 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200">
+        <div className="flex items-center justify-between gap-2 border-b border-rose-500/25 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-800 dark:text-rose-200">
           <span className="flex items-center gap-1.5">
-            <Ban className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+            <Ban className="h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
             {t("blockedViewBanner")}
           </span>
           {onManualBlockPhone && (
@@ -663,7 +714,7 @@ export function ConversationList({
                 setManualBlockReason("");
                 setManualBlockOpen(true);
               }}
-              className="h-6 shrink-0 gap-1 border-rose-500/40 bg-rose-500/10 px-2 text-[11px] text-rose-200 hover:bg-rose-500/20"
+              className="h-6 shrink-0 gap-1 border-rose-500/40 bg-rose-500/10 px-2 text-[11px] text-rose-700 hover:bg-rose-500/20 dark:text-rose-200"
             >
               <Plus className="h-3 w-3" />
               {t("blockNumber")}

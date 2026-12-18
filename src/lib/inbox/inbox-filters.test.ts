@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Conversation } from "@/types";
 import {
   applyInboxFilter,
+  buildInboxUrl,
   computeInboxFilterCounts,
   isAwaitingReply,
   isWindowClosing,
@@ -141,5 +142,27 @@ describe("Smart Inbox filters, counts, and ordering", () => {
     expect(counts.hidden).toBe(2);
     expect(counts.blocked).toBe(1);
     expect(counts.unread).toBe(2);
+  });
+
+  it("filters Closed conversations cleanly and preserves active filter in URL", () => {
+    expect(applyInboxFilter(sample, "closed", NOW).map((c) => c.id)).toEqual([
+      "c-closed",
+    ]);
+    expect(applyInboxFilter(sample, "pending", NOW).map((c) => c.id)).toEqual([
+      "c-pending",
+    ]);
+
+    expect(buildInboxUrl({ filter: "pending", conversationId: "conv-1" })).toBe(
+      "/inbox?filter=pending&c=conv-1",
+    );
+    expect(buildInboxUrl({ filter: "closed" })).toBe("/inbox?filter=closed");
+    expect(buildInboxUrl({ filter: "hidden", conversationId: null })).toBe(
+      "/inbox?filter=hidden",
+    );
+    expect(buildInboxUrl({ filter: "blocked", conversationId: "conv-2" })).toBe(
+      "/inbox?filter=blocked&c=conv-2",
+    );
+    expect(buildInboxUrl({ conversationId: "conv-3" })).toBe("/inbox?c=conv-3");
+    expect(buildInboxUrl({})).toBe("/inbox");
   });
 });

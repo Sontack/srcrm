@@ -103,15 +103,15 @@ export function MessageActions({
     <div
       data-touch-open={touchOpen || pickerOpen ? "true" : undefined}
       className={cn(
-        "z-20 flex h-7 shrink-0 items-center gap-0.5 rounded-full border border-border bg-popover/95 px-1.5 shadow-md backdrop-blur-sm transition-opacity duration-150",
+        "z-30 flex h-6 shrink-0 items-center gap-0.5 rounded-full border border-border/90 bg-popover/95 px-1.5 shadow-md backdrop-blur-sm transition-opacity duration-150",
         "opacity-0 pointer-events-none group-hover/actions:opacity-100 group-hover/actions:pointer-events-auto group-focus-within/actions:opacity-100 group-focus-within/actions:pointer-events-auto",
         "data-[touch-open=true]:opacity-100 data-[touch-open=true]:pointer-events-auto",
         // Outgoing messages align right -> anchor cleanly above the right edge so text is never covered.
-        // Incoming messages align left -> sit directly to the right side of the bubble on sm+,
-        // and cleanly right-aligned above on extra-narrow viewports so long mobile bubbles never clip.
+        // Incoming messages align left -> sit directly beside the bubble's right edge on sm+,
+        // and cleanly right-aligned above the bubble on small mobile viewports.
         isAgent
           ? "absolute bottom-full right-0 mb-1"
-          : "absolute bottom-full right-0 mb-1 sm:static sm:mb-0 sm:ml-1",
+          : "absolute bottom-full right-0 mb-1 sm:static sm:mb-0 sm:ml-1.5",
       )}
     >
       <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
@@ -197,10 +197,10 @@ export function MessageActions({
     >
       <div
         className={cn(
-          "group/actions relative min-w-0 max-w-[90%] sm:max-w-[86%]",
+          "group/actions relative min-w-0 max-w-[88%] sm:max-w-[78%]",
           isAgent
             ? "flex flex-col items-end"
-            : "flex flex-col items-start sm:flex-row sm:items-center sm:gap-1.5",
+            : "flex flex-col items-start sm:flex-row sm:items-center",
         )}
       >
         <div className="min-w-0 max-w-full">{children}</div>

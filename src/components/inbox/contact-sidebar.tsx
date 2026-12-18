@@ -252,6 +252,11 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
   return (
     <div className="flex h-full w-70 flex-col border-l border-border bg-card">
       <ScrollArea className="flex-1">
+        <div className="flex min-h-[60px] items-center border-b border-border px-4">
+          <h2 className="text-sm font-semibold text-foreground">
+            {tSidebar("contactInfo") || "Contact Info"}
+          </h2>
+        </div>
         <div className="p-4">
           {/* Contact Info */}
           <div className="flex flex-col items-center text-center">

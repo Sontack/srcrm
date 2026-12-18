@@ -34,6 +34,7 @@ import {
   EyeOff,
   Eye,
   ShieldCheck,
+  MoreVertical,
 } from "lucide-react";
 import {
   Dialog,
@@ -1142,95 +1143,58 @@ export function MessageThread({
     // root shrink lets the bubbles' break-words / max-w caps apply.
     // Issue #257.
     <div className={cn("flex min-w-0 flex-1 flex-col", DOODLE_BG_CLASSES)}>
-      {/* Header — responsive wrapping prevents badge/action collisions at
-          1280px laptop widths when both list and contact sidebar are open. */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2.5 sm:px-4">
-        <div className="flex min-w-0 flex-1 basis-40 items-center gap-2 sm:gap-2.5">
-          {/* Back-to-list button — mobile only. Hidden on lg+ where the
-              conversation list is always visible next to the thread. */}
+      {/* WhatsApp Web Conversation Header — Identity on LEFT, all actions on RIGHT */}
+      <div className="flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-2 sm:px-4">
+        {/* LEFT: Back (mobile), Avatar, Customer Name & WhatsApp Number, Session Timer */}
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
               aria-label={t("backToConversations")}
-              className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground lg:hidden"
+              title={t("backToConversations")}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden"
             >
-              <ArrowLeft className="h-5 w-5" />
+              <ArrowLeft className="h-4 w-4" />
             </button>
           )}
-          <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground">
-            {displayName.charAt(0).toUpperCase()}
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-sm font-semibold text-primary sm:h-10 sm:w-10">
+            {contact.avatar_url ? (
+              <img
+                src={contact.avatar_url}
+                alt={displayName}
+                className="h-9 w-9 rounded-full object-cover sm:h-10 sm:w-10"
+              />
+            ) : (
+              displayName.charAt(0).toUpperCase()
+            )}
           </div>
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-sm font-semibold text-foreground">{displayName}</h2>
-            <p className="truncate text-xs text-muted-foreground">
+            <div className="flex items-center gap-2">
+              <h2 className="truncate text-sm font-semibold text-foreground">
+                {displayName}
+              </h2>
+              <Badge
+                variant="outline"
+                title="24-hour WhatsApp Customer Service Window"
+                className={cn(
+                  "hidden shrink-0 gap-1 border-border/80 bg-muted/40 px-1.5 py-0 text-[10px] font-medium xl:inline-flex",
+                  sessionInfo.expired ? "text-red-500 dark:text-red-400" : "text-primary"
+                )}
+              >
+                <Clock className="h-3 w-3" />
+                <span>{sessionInfo.remaining}</span>
+              </Badge>
+            </div>
+            <p className="truncate font-mono text-xs text-muted-foreground">
               {contactHandle(contact)}
             </p>
           </div>
-          {/* Session timer badge */}
-          <Badge
-            variant="outline"
-            className={cn(
-              "hidden shrink-0 gap-1 border-border text-[10px] xl:inline-flex",
-              sessionInfo.expired ? "text-red-400" : "text-primary"
-            )}
-          >
-            <Clock className="h-3 w-3" />
-            {sessionInfo.remaining}
-          </Badge>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1">
-          {/* Contact-panel toggle — desktop only. The contact sidebar
-              eats a chunk of horizontal width that crowds the thread on
-              smaller laptops; this lets agents reclaim it when they just
-              want to read and reply. Hidden on mobile, where the sidebar
-              never renders as a permanent panel anyway. Issue #258. */}
-          {onToggleContactPanel && (
-            <button
-              type="button"
-              onClick={onToggleContactPanel}
-              aria-label={
-                contactPanelOpen ? t("hideContactPanel") : t("showContactPanel")
-              }
-              title={contactPanelOpen ? t("hideContact") : t("showContact")}
-              aria-pressed={contactPanelOpen}
-              className={cn(
-                "hidden h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-muted hover:text-foreground lg:inline-flex",
-                contactPanelOpen ? "text-primary" : "text-muted-foreground",
-              )}
-            >
-              {contactPanelOpen ? (
-                <PanelRightClose className="h-4 w-4" />
-              ) : (
-                <PanelRightOpen className="h-4 w-4" />
-              )}
-            </button>
-          )}
-
-          {/* Manual refresh — forces a refetch of the messages + the
-              conversation list (the parent bumps its resyncToken). Useful
-              when realtime missed an event or the agent just wants to be
-              sure nothing's stale. Only rendered when the parent wires
-              up `onRefresh`. */}
-          {onRefresh && (
-            <button
-              type="button"
-              onClick={handleRefreshClick}
-              disabled={isRefreshing}
-              aria-label={t("refreshConversation")}
-              title={t("refresh")}
-              className={cn(
-                "inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60",
-              )}
-            >
-              <RefreshCw
-                className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")}
-              />
-            </button>
-          )}
-
-          {/* AI vs Human Handling mode badge & quick toggle */}
+        {/* RIGHT: All Conversation Controls Aligned Together */}
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          {/* AI vs Human Handling mode quick toggle */}
           {(() => {
             const isAiHandled = !conversation.ai_autoreply_disabled && !assignedAgentId;
             return (
@@ -1295,29 +1259,29 @@ export function MessageThread({
                 {conversation.ai_handoff_summary && !conversation.ai_autoreply_disabled && !assignedAgentId ? (
                   <Badge
                     variant="outline"
-                    className="gap-1 border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 text-[11px] cursor-pointer py-1 px-2 transition-colors font-semibold shadow-sm animate-pulse"
+                    className="h-8 cursor-pointer gap-1.5 rounded-full border-amber-500/50 bg-amber-500/15 px-2.5 text-xs font-semibold text-amber-700 shadow-xs transition-colors hover:bg-amber-500/25 dark:text-amber-300 animate-pulse"
                   >
-                    <AlertTriangle className="size-3 text-amber-400" />
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
                     <span className="hidden 2xl:inline">Takeover Requested</span>
                     <span className="2xl:hidden">Takeover</span>
                   </Badge>
                 ) : isAiHandled ? (
                   <Badge
                     variant="outline"
-                    className="gap-1 border-purple-500/40 bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 text-[11px] cursor-pointer py-1 px-2 transition-colors font-medium shadow-sm"
+                    className="h-8 cursor-pointer gap-1.5 rounded-full border-purple-500/40 bg-purple-500/10 px-2.5 text-xs font-medium text-purple-600 shadow-xs transition-colors hover:bg-purple-500/20 dark:text-purple-400"
                   >
-                    <Sparkles className="size-3 text-purple-400 animate-pulse" />
-                    <span className="hidden 2xl:inline">AI Assistant: Active</span>
-                    <span className="2xl:hidden">AI Active</span>
+                    <Sparkles className="h-3.5 w-3.5 text-purple-500 dark:text-purple-400" />
+                    <span className="hidden 2xl:inline">AI Active</span>
+                    <span className="hidden sm:inline 2xl:hidden">AI</span>
                   </Badge>
                 ) : (
                   <Badge
                     variant="outline"
-                    className="gap-1 border-emerald-500/40 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 text-[11px] cursor-pointer py-1 px-2 transition-colors font-medium shadow-sm"
+                    className="h-8 cursor-pointer gap-1.5 rounded-full border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-medium text-emerald-700 shadow-xs transition-colors hover:bg-emerald-500/20 dark:text-emerald-400"
                   >
-                    <User className="size-3 text-emerald-400" />
-                    <span className="hidden 2xl:inline">Human Handled (Return to AI)</span>
-                    <span className="2xl:hidden">Human</span>
+                    <User className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span className="hidden 2xl:inline">Human (Return to AI)</span>
+                    <span className="hidden sm:inline 2xl:hidden">Human</span>
                   </Badge>
                 )}
               </button>
@@ -1326,118 +1290,61 @@ export function MessageThread({
 
           {/* Status dropdown */}
           <DropdownMenu>
-            <DropdownMenuTrigger className={cn(
-                  "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
-                  currentStatus?.color ?? "text-muted-foreground"
-                )}>
-                {currentStatus ? t(`status${currentStatus.label}`) : t("status")}
-                <ChevronDown className="h-3 w-3" />
+            <DropdownMenuTrigger
+              title={t("status")}
+              aria-label={t("status")}
+              className={cn(
+                "inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-border/80 bg-muted/40 px-2.5 text-xs font-medium transition-colors hover:bg-muted",
+                currentStatus?.color ?? "text-muted-foreground"
+              )}
+            >
+              <span
+                className={cn(
+                  "h-2 w-2 shrink-0 rounded-full",
+                  conversation.status === "open"
+                    ? "bg-primary"
+                    : conversation.status === "pending"
+                      ? "bg-amber-500"
+                      : "bg-muted-foreground"
+                )}
+              />
+              <span>{currentStatus ? t(`status${currentStatus.label}`) : t("status")}</span>
+              <ChevronDown className="h-3.5 w-3.5 opacity-70" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
-              className="border-border bg-popover"
+              className="w-40 border-border bg-popover"
             >
               {STATUS_OPTIONS.map((opt) => (
                 <DropdownMenuItem
                   key={opt.value}
                   onClick={() => handleStatusChange(opt.value)}
-                  className={cn("text-sm", opt.color)}
+                  className={cn("flex items-center justify-between text-sm", opt.color)}
                 >
-                  {t(`status${opt.label}`)}
+                  <span>{t(`status${opt.label}`)}</span>
+                  {conversation.status === opt.value && <Check className="h-3.5 w-3.5" />}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* Hide / Unhide quick button */}
-          {onManageAction && !(conversation.is_blocked || contact?.is_blocked) && (
-            <button
-              type="button"
-              disabled={manageBusy}
-              onClick={async () => {
-                if (manageBusy) return;
-                setManageBusy(true);
-                try {
-                  await onManageAction(
-                    [conversation.id],
-                    conversation.is_hidden ? "unhide" : "hide",
-                  );
-                } finally {
-                  setManageBusy(false);
-                }
-              }}
-              title={conversation.is_hidden ? t("unhideConversation") : t("hideConversation")}
-              aria-label={conversation.is_hidden ? t("unhideConversation") : t("hideConversation")}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50 2xl:w-auto 2xl:gap-1 2xl:px-2 2xl:text-xs"
-            >
-              {conversation.is_hidden ? (
-                <>
-                  <Eye className="h-3.5 w-3.5" />
-                  <span className="hidden 2xl:inline">{t("unhide")}</span>
-                </>
-              ) : (
-                <>
-                  <EyeOff className="h-3.5 w-3.5" />
-                  <span className="hidden 2xl:inline">{t("hide")}</span>
-                </>
-              )}
-            </button>
-          )}
-
-          {/* Block / Unblock quick button */}
-          {onManageAction && (
-            conversation.is_blocked || contact?.is_blocked ? (
-              <button
-                type="button"
-                disabled={manageBusy}
-                onClick={async () => {
-                  if (manageBusy) return;
-                  setManageBusy(true);
-                  try {
-                    await onManageAction([conversation.id], "unblock");
-                  } finally {
-                    setManageBusy(false);
-                  }
-                }}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 text-xs font-medium text-emerald-400 transition-colors hover:bg-emerald-500/20 disabled:opacity-50"
-                title={t("unblockNumber")}
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t("unblock")}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={manageBusy}
-                onClick={() => {
-                  setBlockReason("");
-                  setBlockDialogOpen(true);
-                }}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-rose-400 transition-colors hover:bg-rose-500/10 disabled:opacity-50 2xl:w-auto 2xl:gap-1 2xl:px-2 2xl:text-xs"
-                title={t("blockNumber")}
-                aria-label={t("blockNumber")}
-              >
-                <Ban className="h-3.5 w-3.5" />
-                <span className="hidden 2xl:inline">{t("block")}</span>
-              </button>
-            )
-          )}
-
-          {/* Assign dropdown */}
+          {/* Assign dropdown (inline on sm+) */}
           <DropdownMenu>
             <DropdownMenuTrigger
+              title={assignLabel}
+              aria-label={assignLabel}
               className={cn(
-                "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
-                assignedAgentId ? "text-primary" : "text-muted-foreground"
+                "hidden h-8 items-center justify-center gap-1.5 rounded-full border border-border/80 bg-muted/40 px-2.5 text-xs font-medium transition-colors hover:bg-muted sm:inline-flex",
+                assignedAgentId ? "text-primary border-primary/40 bg-primary/10" : "text-muted-foreground"
               )}
             >
-              <UserPlus className="h-3 w-3" />
+              <UserPlus className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden 2xl:inline max-w-24 truncate">{assignLabel}</span>
-              <ChevronDown className="h-3 w-3" />
+              <ChevronDown className="h-3.5 w-3.5 opacity-70" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
-              className="border-border bg-popover"
+              className="w-56 border-border bg-popover"
             >
               {profiles.length === 0 ? (
                 <DropdownMenuItem disabled className="text-sm text-muted-foreground">
@@ -1465,11 +1372,11 @@ export function MessageThread({
                         )}
                         className="mr-2"
                       />
-                      <span className="flex-1">
+                      <span className="flex-1 truncate">
                         {p.full_name}
                         {p.user_id === user?.id ? t("me") : ""}
                       </span>
-                      {isSelected && <Check className="ml-2 h-3 w-3" />}
+                      {isSelected && <Check className="ml-2 h-3.5 w-3.5" />}
                     </DropdownMenuItem>
                   );
                 })
@@ -1483,6 +1390,195 @@ export function MessageThread({
                   >
                     {t("unassign")}
                   </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <span className="mx-0.5 hidden h-5 w-px bg-border/80 md:block" />
+
+          {/* Desktop Action Icons (Hide, Block, Refresh, Contact Panel Toggle) */}
+          <div className="hidden items-center gap-1 md:flex">
+            {onManageAction && !(conversation.is_blocked || contact?.is_blocked) && (
+              <button
+                type="button"
+                disabled={manageBusy}
+                onClick={async () => {
+                  if (manageBusy) return;
+                  setManageBusy(true);
+                  try {
+                    await onManageAction(
+                      [conversation.id],
+                      conversation.is_hidden ? "unhide" : "hide",
+                    );
+                  } finally {
+                    setManageBusy(false);
+                  }
+                }}
+                title={conversation.is_hidden ? t("unhideConversation") : t("hideConversation")}
+                aria-label={conversation.is_hidden ? t("unhideConversation") : t("hideConversation")}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+              >
+                {conversation.is_hidden ? (
+                  <Eye className="h-4 w-4" />
+                ) : (
+                  <EyeOff className="h-4 w-4" />
+                )}
+              </button>
+            )}
+
+            {onManageAction && (
+              conversation.is_blocked || contact?.is_blocked ? (
+                <button
+                  type="button"
+                  disabled={manageBusy}
+                  onClick={async () => {
+                    if (manageBusy) return;
+                    setManageBusy(true);
+                    try {
+                      await onManageAction([conversation.id], "unblock");
+                    } finally {
+                      setManageBusy(false);
+                    }
+                  }}
+                  title={t("unblockNumber")}
+                  aria-label={t("unblockNumber")}
+                  className="inline-flex h-8 items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-400"
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  <span>{t("unblock")}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={manageBusy}
+                  onClick={() => {
+                    setBlockReason("");
+                    setBlockDialogOpen(true);
+                  }}
+                  title={t("blockNumber")}
+                  aria-label={t("blockNumber")}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-rose-500 transition-colors hover:bg-rose-500/10 disabled:opacity-50 dark:text-rose-400"
+                >
+                  <Ban className="h-4 w-4" />
+                </button>
+              )
+            )}
+
+            {onRefresh && (
+              <button
+                type="button"
+                onClick={handleRefreshClick}
+                disabled={isRefreshing}
+                aria-label={t("refreshConversation")}
+                title={t("refresh")}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={cn("h-4 w-4", isRefreshing && "animate-spin")}
+                />
+              </button>
+            )}
+
+            {onToggleContactPanel && (
+              <button
+                type="button"
+                onClick={onToggleContactPanel}
+                aria-label={
+                  contactPanelOpen ? t("hideContactPanel") : t("showContactPanel")
+                }
+                title={contactPanelOpen ? t("hideContact") : t("showContact")}
+                aria-pressed={contactPanelOpen}
+                className={cn(
+                  "hidden h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-muted hover:text-foreground lg:inline-flex",
+                  contactPanelOpen ? "bg-primary/10 text-primary" : "text-muted-foreground",
+                )}
+              >
+                {contactPanelOpen ? (
+                  <PanelRightClose className="h-4 w-4" />
+                ) : (
+                  <PanelRightOpen className="h-4 w-4" />
+                )}
+              </button>
+            )}
+          </div>
+
+          {/* Mobile / Tablet Overflow Actions Menu (<md) */}
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              aria-label="More conversation actions"
+              title="More conversation actions"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden"
+            >
+              <MoreVertical className="h-4 w-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52 border-border bg-popover">
+              {onRefresh && (
+                <DropdownMenuItem onClick={handleRefreshClick} className="gap-2 text-sm">
+                  <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
+                  <span>{t("refresh")}</span>
+                </DropdownMenuItem>
+              )}
+              {onManageAction && !(conversation.is_blocked || contact?.is_blocked) && (
+                <DropdownMenuItem
+                  onClick={async () => {
+                    if (manageBusy) return;
+                    setManageBusy(true);
+                    try {
+                      await onManageAction(
+                        [conversation.id],
+                        conversation.is_hidden ? "unhide" : "hide",
+                      );
+                    } finally {
+                      setManageBusy(false);
+                    }
+                  }}
+                  className="gap-2 text-sm"
+                >
+                  {conversation.is_hidden ? (
+                    <>
+                      <Eye className="h-4 w-4" />
+                      <span>{t("unhideConversation")}</span>
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff className="h-4 w-4" />
+                      <span>{t("hideConversation")}</span>
+                    </>
+                  )}
+                </DropdownMenuItem>
+              )}
+              {onManageAction && (
+                <>
+                  <DropdownMenuSeparator className="bg-border" />
+                  {conversation.is_blocked || contact?.is_blocked ? (
+                    <DropdownMenuItem
+                      onClick={async () => {
+                        if (manageBusy) return;
+                        setManageBusy(true);
+                        try {
+                          await onManageAction([conversation.id], "unblock");
+                        } finally {
+                          setManageBusy(false);
+                        }
+                      }}
+                      className="gap-2 text-sm text-emerald-600 dark:text-emerald-400"
+                    >
+                      <ShieldCheck className="h-4 w-4" />
+                      <span>{t("unblockNumber")}</span>
+                    </DropdownMenuItem>
+                  ) : (
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setBlockReason("");
+                        setBlockDialogOpen(true);
+                      }}
+                      className="gap-2 text-sm text-rose-500 focus:text-rose-500"
+                    >
+                      <Ban className="h-4 w-4" />
+                      <span>{t("blockNumber")}</span>
+                    </DropdownMenuItem>
+                  )}
                 </>
               )}
             </DropdownMenuContent>
@@ -1585,7 +1681,7 @@ export function MessageThread({
                   </span>
                 </div>
                 {/* Messages */}
-                <div className="space-y-3">
+                <div className="space-y-4">
                   {group.messages.map((msg) => {
                     // Historical internal CRM takeover notices previously saved in `messages`
                     if (msg.content_text && isInternalCrmSystemMessage(msg.content_text)) {
