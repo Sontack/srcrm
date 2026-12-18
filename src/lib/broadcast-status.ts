@@ -11,7 +11,12 @@
  * light mode (a solid slate-400 would be too faint on white).
  */
 
-import type { BroadcastStatus, RecipientStatus } from "@/types";
+import type {
+  Broadcast,
+  BroadcastStatus,
+  EffectiveBroadcastStatus,
+  RecipientStatus,
+} from "@/types";
 
 export interface StatusDisplay {
   label: string;
@@ -23,7 +28,10 @@ export interface StatusDisplay {
   pulse?: boolean;
 }
 
-export const broadcastStatusConfig: Record<BroadcastStatus, StatusDisplay> = {
+export const broadcastStatusConfig: Record<
+  EffectiveBroadcastStatus,
+  StatusDisplay
+> = {
   draft: {
     label: "draft",
     classes: "bg-slate-500/10 text-muted-foreground border-slate-500/20",
@@ -40,6 +48,10 @@ export const broadcastStatusConfig: Record<BroadcastStatus, StatusDisplay> = {
   sent: {
     label: "sent",
     classes: "bg-primary/10 text-primary border-primary/20",
+  },
+  partially_failed: {
+    label: "partiallyFailed",
+    classes: "bg-amber-500/10 text-amber-400 border-amber-500/20",
   },
   failed: {
     label: "failed",
@@ -79,9 +91,18 @@ export const recipientStatusConfig: Record<RecipientStatus, StatusDisplay> = {
  * coming from Supabase. Falls back to the "draft" / "pending"
  * entry so the UI never crashes on an unknown value.
  */
+export function resolveEffectiveBroadcastStatus(
+  broadcast: Pick<Broadcast, "status" | "failed_count">
+): EffectiveBroadcastStatus {
+  if (broadcast.status === "sent" && (broadcast.failed_count ?? 0) > 0) {
+    return "partially_failed";
+  }
+  return broadcast.status;
+}
+
 export function getBroadcastStatus(status: string): StatusDisplay {
   return (
-    broadcastStatusConfig[status as BroadcastStatus] ??
+    broadcastStatusConfig[status as EffectiveBroadcastStatus] ??
     broadcastStatusConfig.draft
   );
 }

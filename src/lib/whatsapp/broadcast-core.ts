@@ -69,6 +69,7 @@ export interface BroadcastPlan {
   phoneNumberId: string;
   accessToken: string;
   templateRow: MessageTemplate | null;
+  headerMediaUrl?: string;
   planned: PlannedRecipient[];
   /** Phones rejected up front (invalid E.164) — counted as failed. */
   rejected: number;
@@ -312,6 +313,12 @@ export async function deliverBroadcast(
           language: plan.templateLanguage,
           template: plan.templateRow ?? undefined,
           params: recipient.params,
+          messageParams: plan.headerMediaUrl
+            ? {
+                body: recipient.params,
+                headerMediaUrl: plan.headerMediaUrl,
+              }
+            : undefined,
         });
         sentMessageId = result.messageId;
         lastError = null;
@@ -384,11 +391,15 @@ export async function finalizeBroadcastStatus(
     .select('id', { count: 'exact', head: true })
     .eq('broadcast_id', broadcastId);
 
+  const finalStatus =
+    failed > 0 && failed === (total ?? 0) ? 'failed' : 'sent';
+  const nowIso = new Date().toISOString();
+
   await db
     .from('broadcasts')
     .update({
-      status: failed > 0 && failed === (total ?? 0) ? 'failed' : 'sent',
-      updated_at: new Date().toISOString(),
+      status: finalStatus,
+      updated_at: nowIso,
     })
     .eq('id', broadcastId);
 }

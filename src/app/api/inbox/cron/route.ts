@@ -1,11 +1,15 @@
 import { timingSafeEqual } from 'node:crypto'
-import { NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import {
   DEFAULT_INACTIVE_HIDE_DAYS,
   runAutoHideInactiveSweep,
 } from '@/lib/inbox/conversation-management'
 import { expireHumanTakeoverIfTimedOut } from '@/lib/ai/human-takeover-timeout'
+import {
+  findAndPlanDueScheduledBroadcasts,
+  runPlannedScheduledBroadcasts,
+} from '@/lib/whatsapp/broadcast-management'
 
 function secretsMatch(supplied: string, expected: string): boolean {
   const a = Buffer.from(supplied)
@@ -44,20 +48,32 @@ export async function GET(request: Request) {
   }
 
   const admin = supabaseAdmin()
-  const [takeoverTimeoutResult, autoHideResult] = await Promise.all([
-    expireHumanTakeoverIfTimedOut(admin),
-    runAutoHideInactiveSweep(
-      admin,
-      null,
-      DEFAULT_INACTIVE_HIDE_DAYS,
-    ),
-  ])
+  const [takeoverTimeoutResult, autoHideResult, scheduledResult] =
+    await Promise.all([
+      expireHumanTakeoverIfTimedOut(admin),
+      runAutoHideInactiveSweep(
+        admin,
+        null,
+        DEFAULT_INACTIVE_HIDE_DAYS,
+      ),
+      findAndPlanDueScheduledBroadcasts(admin),
+    ])
+
+  if (scheduledResult.claimedPlans.length > 0) {
+    after(() =>
+      runPlannedScheduledBroadcasts(admin, scheduledResult.claimedPlans),
+    )
+  }
 
   return NextResponse.json({
     ok: true,
     inactiveDays: DEFAULT_INACTIVE_HIDE_DAYS,
     returnedToAiCount: takeoverTimeoutResult.expiredIds.length,
     returnedToAiConversationIds: takeoverTimeoutResult.expiredIds,
+    scheduledBroadcastsStarted: scheduledResult.claimedPlans.map(
+      (p) => p.broadcastId,
+    ),
+    scheduledBroadcastErrors: scheduledResult.skippedErrors,
     ...autoHideResult,
   })
 }

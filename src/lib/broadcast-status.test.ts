@@ -7,13 +7,29 @@ import {
   getRecipientStatus,
   isValidRecipientTransition,
   recipientStatusConfig,
+  resolveEffectiveBroadcastStatus,
 } from "./broadcast-status";
 
 describe("getBroadcastStatus", () => {
   it("returns the matching config for known statuses", () => {
     expect(getBroadcastStatus("sending")).toBe(broadcastStatusConfig.sending);
     expect(getBroadcastStatus("sent")).toBe(broadcastStatusConfig.sent);
+    expect(getBroadcastStatus("partially_failed")).toBe(
+      broadcastStatusConfig.partially_failed,
+    );
     expect(getBroadcastStatus("failed")).toBe(broadcastStatusConfig.failed);
+  });
+
+  it("derives partially_failed only when a sent broadcast has failures", () => {
+    expect(
+      resolveEffectiveBroadcastStatus({ status: "sent", failed_count: 2 }),
+    ).toBe("partially_failed");
+    expect(
+      resolveEffectiveBroadcastStatus({ status: "sent", failed_count: 0 }),
+    ).toBe("sent");
+    expect(
+      resolveEffectiveBroadcastStatus({ status: "failed", failed_count: 5 }),
+    ).toBe("failed");
   });
 
   it("flags `sending` as a live/pulsing state", () => {

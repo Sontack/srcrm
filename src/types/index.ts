@@ -556,17 +556,23 @@ export interface Deal {
 }
 
 export type BroadcastStatus = 'draft' | 'scheduled' | 'sending' | 'sent' | 'failed';
+export type EffectiveBroadcastStatus = BroadcastStatus | 'partially_failed';
 export type RecipientStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'replied' | 'failed';
 
 export interface Broadcast {
   id: string;
   user_id: string;
+  account_id?: string;
   name: string;
   template_name: string;
   template_language: string;
   template_variables?: Record<string, unknown>;
   audience_filter?: Record<string, unknown>;
-  scheduled_at?: string;
+  header_media_url?: string | null;
+  scheduled_at?: string | null;
+  sent_at?: string | null;
+  is_archived?: boolean;
+  archived_at?: string | null;
   status: BroadcastStatus;
   total_recipients: number;
   sent_count: number;
@@ -582,6 +588,7 @@ export interface Broadcast {
   delivery_locked_at?: string | null;
   delivery_lease_until?: string | null;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface BroadcastRecipient {

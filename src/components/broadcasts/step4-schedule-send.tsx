@@ -15,6 +15,8 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import { validateScheduleTimestamp } from '@/lib/whatsapp/broadcast-management-rules';
+import { toast } from 'sonner';
 import { ArrowLeft, Send, Loader2, Users, Save, CheckCircle2, AlertTriangle, Eye, Calendar, Clock } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
@@ -274,7 +276,18 @@ export function Step4ScheduleSend({
           {sendTiming === 'schedule' ? (
             <Button
               disabled={!name.trim() || isProcessing || estimatedReach === 0 || !scheduledAt}
-              onClick={() => onSchedule?.(new Date(scheduledAt).toISOString())}
+              onClick={() => {
+                const check = validateScheduleTimestamp(scheduledAt);
+                if (!check.valid || !check.iso) {
+                  toast.error(
+                    check.valid
+                      ? 'Select a valid future date and time.'
+                      : check.error,
+                  );
+                  return;
+                }
+                onSchedule?.(check.iso);
+              }}
               className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
             >
               <Calendar className="h-4 w-4 mr-1.5" />

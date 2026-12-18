@@ -1,11 +1,46 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { toast } from 'sonner';
+import {
+  AlertCircle,
+  Archive,
+  ArchiveRestore,
+  ArrowLeft,
+  Calendar,
+  CheckCheck,
+  ChevronDown,
+  Copy,
+  Download,
+  Eye,
+  Filter,
+  Loader2,
+  MessageCircle,
+  Pencil,
+  PlayCircle,
+  RotateCcw,
+  Search,
+  Send,
+  Trash2,
+  Users,
+} from 'lucide-react';
+
 import { createClient } from '@/lib/supabase/client';
 import { fetchAllPages } from '@/lib/supabase/paged-query';
 import { Broadcast, BroadcastRecipient, RecipientStatus } from '@/types';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   Table,
   TableBody,
@@ -21,28 +56,14 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
-  ArrowLeft,
-  Loader2,
-  Users,
-  Send,
-  CheckCheck,
-  Eye,
-  AlertCircle,
-  MessageCircle,
-  Filter,
-  Download,
-  ChevronDown,
-  Trash2,
-  PlayCircle,
-  RotateCcw,
-} from 'lucide-react';
-import { toast } from 'sonner';
-import {
   getBroadcastStatus,
   getRecipientStatus,
+  resolveEffectiveBroadcastStatus,
 } from '@/lib/broadcast-status';
 import { isBroadcastDeliveryInFlight } from '@/lib/whatsapp/broadcast-delivery-lease';
-import { useTranslations } from 'next-intl';
+import { cn } from '@/lib/utils';
+
+type ReportTab = 'all' | 'delivery' | 'read' | 'failed';
 
 interface StatCardProps {
   label: string;
@@ -57,12 +78,18 @@ function StatCard({ label, value, total, icon, color }: StatCardProps) {
   return (
     <div className="rounded-xl border border-border bg-card p-4">
       <div className="flex items-center justify-between">
-        <div className={`flex h-8 w-8 items-center justify-center rounded-lg ${color}`}>
+        <div
+          className={`flex h-8 w-8 items-center justify-center rounded-lg ${color}`}
+        >
           {icon}
         </div>
-        <span className="text-xs text-muted-foreground">{pct}%</span>
+        <span className="text-xs font-medium tabular-nums text-muted-foreground">
+          {pct}%
+        </span>
       </div>
-      <p className="mt-3 text-2xl font-bold text-foreground">{value.toLocaleString()}</p>
+      <p className="mt-3 text-2xl font-bold tabular-nums text-foreground">
+        {value.toLocaleString()}
+      </p>
       <p className="text-xs text-muted-foreground">{label}</p>
     </div>
   );
@@ -74,17 +101,14 @@ interface FunnelStep {
   color: string;
 }
 
-/**
- * Pure-CSS funnel chart: decreasing-width rounded bars.
- * Width is relative to the largest step (typically Sent) so we
- * always render a full bar at the top and proportional tails.
- */
 function FunnelChart({ steps }: { steps: FunnelStep[] }) {
   const t = useTranslations('Broadcasts.detail');
   const max = Math.max(...steps.map((s) => s.value), 1);
   return (
     <div className="rounded-xl border border-border bg-card p-4">
-      <h3 className="mb-4 text-sm font-medium text-foreground">{t('funnel')}</h3>
+      <h3 className="mb-4 text-sm font-medium text-foreground">
+        {t('funnel')}
+      </h3>
       <div className="space-y-2">
         {steps.map((step) => {
           const pctOfMax = Math.max(5, Math.round((step.value / max) * 100));
@@ -126,10 +150,6 @@ const RECIPIENT_STATUSES: readonly RecipientStatus[] = [
   'failed',
 ];
 
-/**
- * CSV export helper — RFC 4180 quoting. Quote every field so
- * commas/newlines/quotes round-trip cleanly.
- */
 function toCsv(rows: string[][]): string {
   const escape = (v: string) => `"${v.replace(/"/g, '""')}"`;
   return rows.map((r) => r.map(escape).join(',')).join('\n');
@@ -147,26 +167,53 @@ function downloadBlob(filename: string, content: string) {
   URL.revokeObjectURL(url);
 }
 
+function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString();
+}
+
 export default function BroadcastDetailPage() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const t = useTranslations('Broadcasts.detail');
   const tStatus = useTranslations('Broadcasts.status');
   const broadcastId = params.id as string;
+
+  const tabParam = searchParams.get('tab');
+  const initialTab: ReportTab =
+    tabParam === 'delivery' ||
+    tabParam === 'read' ||
+    tabParam === 'failed'
+      ? tabParam
+      : 'all';
 
   const [broadcast, setBroadcast] = useState<Broadcast | null>(null);
   const [recipients, setRecipients] = useState<BroadcastRecipient[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const [reportTab, setReportTab] = useState<ReportTab>(initialTab);
   const [statusFilter, setStatusFilter] = useState<RecipientStatus | 'all'>(
     'all',
   );
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [recipientSearch, setRecipientSearch] = useState('');
+
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [confirmSendOpen, setConfirmSendOpen] = useState(false);
+  const [actionBusy, setActionBusy] = useState<
+    'duplicate' | 'send' | 'archive' | 'delete' | null
+  >(null);
   const [deliveryInFlight, setDeliveryInFlight] = useState(false);
   const [resumingScope, setResumingScope] = useState<
     'pending' | 'failed' | null
   >(null);
+
+  useEffect(() => {
+    setReportTab(initialTab);
+  }, [initialTab]);
 
   const fetchData = useCallback(async () => {
     try {
@@ -179,8 +226,10 @@ export default function BroadcastDetailPage() {
         .single();
 
       if (bcError) throw bcError;
-      setBroadcast(bc);
-      setDeliveryInFlight(await isBroadcastDeliveryInFlight(supabase, broadcastId));
+      setBroadcast(bc as Broadcast);
+      setDeliveryInFlight(
+        await isBroadcastDeliveryInFlight(supabase, broadcastId),
+      );
 
       const recs = await fetchAllPages<BroadcastRecipient>((from, to) =>
         supabase
@@ -203,13 +252,41 @@ export default function BroadcastDetailPage() {
     fetchData();
   }, [fetchData]);
 
-  const filteredRecipients = useMemo(
-    () =>
-      statusFilter === 'all'
-        ? recipients
-        : recipients.filter((r) => r.status === statusFilter),
-    [recipients, statusFilter],
-  );
+  const filteredRecipients = useMemo(() => {
+    const query = recipientSearch.trim().toLowerCase();
+    return recipients.filter((r) => {
+      if (reportTab === 'delivery') {
+        const isDelivered =
+          Boolean(r.delivered_at) ||
+          r.status === 'delivered' ||
+          r.status === 'read' ||
+          r.status === 'replied';
+        if (!isDelivered) return false;
+      } else if (reportTab === 'read') {
+        const isRead =
+          Boolean(r.read_at) || r.status === 'read' || r.status === 'replied';
+        if (!isRead) return false;
+      } else if (reportTab === 'failed') {
+        if (r.status !== 'failed') return false;
+      }
+
+      if (statusFilter !== 'all' && r.status !== statusFilter) {
+        return false;
+      }
+
+      if (query) {
+        const nameMatch = (r.contact?.name ?? '')
+          .toLowerCase()
+          .includes(query);
+        const phoneMatch = (r.contact?.phone ?? '')
+          .toLowerCase()
+          .includes(query);
+        if (!nameMatch && !phoneMatch) return false;
+      }
+
+      return true;
+    });
+  }, [recipients, reportTab, statusFilter, recipientSearch]);
 
   function handleExport() {
     if (!broadcast) return;
@@ -222,7 +299,9 @@ export default function BroadcastDetailPage() {
       t('table.read'),
       t('table.error'),
     ];
-    const rows = recipients.map((r) => [
+    const exportSource =
+      filteredRecipients.length > 0 ? filteredRecipients : recipients;
+    const rows = exportSource.map((r) => [
       r.contact?.name ?? '',
       r.contact?.phone ?? '',
       r.status,
@@ -236,14 +315,6 @@ export default function BroadcastDetailPage() {
     downloadBlob(`broadcast-${safeName}-${broadcastId.slice(0, 8)}.csv`, csv);
   }
 
-  /**
-   * Hand the leftovers to the server (issue #472).
-   *
-   * The wizard's send loop lives in the tab that started the campaign,
-   * so navigating away strands the rest as 'pending' with the broadcast
-   * stuck 'sending'. This is the recovery, and the same call retries
-   * failed recipients.
-   */
   async function handleResume(scope: 'pending' | 'failed') {
     setResumingScope(scope);
     try {
@@ -271,8 +342,6 @@ export default function BroadcastDetailPage() {
             })
           : t('toastResumeStarted', { count: payload.resuming }),
       );
-      // Delivery runs server-side after the 202, so the counts here are
-      // a snapshot — reload to pick up the first of it.
       await fetchData();
     } catch (err) {
       toast.error(
@@ -285,24 +354,103 @@ export default function BroadcastDetailPage() {
     }
   }
 
-  async function handleDelete() {
-    setDeleting(true);
-    const supabase = createClient();
-    // broadcast_recipients cascades on broadcasts.id (migration 001), so a
-    // single delete is sufficient — the aggregate trigger in migration 003
-    // is defined on broadcast_recipients but fires only on its own row
-    // changes, not on a cascaded drop of the parent row.
-    const { error: delErr } = await supabase
-      .from('broadcasts')
-      .delete()
-      .eq('id', broadcastId);
-    setDeleting(false);
-    if (delErr) {
-      toast.error(t('toastFailedDelete', { error: delErr.message }));
-      return;
+  async function handleDuplicate() {
+    setActionBusy('duplicate');
+    try {
+      const res = await fetch(
+        `/api/whatsapp/broadcast/${broadcastId}/duplicate`,
+        { method: 'POST' },
+      );
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(payload.error || 'Failed to duplicate broadcast');
+        return;
+      }
+      toast.success('Duplicated broadcast as a Draft.');
+      if (payload.broadcast?.id) {
+        router.push(`/broadcasts/${payload.broadcast.id}/edit`);
+      }
+    } catch {
+      toast.error('Network error while duplicating broadcast');
+    } finally {
+      setActionBusy(null);
     }
-    toast.success(t('toastDeleted'));
-    router.push('/broadcasts');
+  }
+
+  async function handleSendNow() {
+    setActionBusy('send');
+    try {
+      const res = await fetch(`/api/whatsapp/broadcast/${broadcastId}/send`, {
+        method: 'POST',
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(payload.error || 'Failed to launch broadcast');
+        return;
+      }
+      toast.success(
+        `Broadcast launched to ${payload.total_recipients ?? 0} recipients.`,
+      );
+      setConfirmSendOpen(false);
+      await fetchData();
+    } catch {
+      toast.error('Network error launching broadcast');
+    } finally {
+      setActionBusy(null);
+    }
+  }
+
+  async function handleArchiveToggle() {
+    if (!broadcast) return;
+    setActionBusy('archive');
+    const nextArchived = !broadcast.is_archived;
+    try {
+      const res = await fetch(`/api/whatsapp/broadcast/${broadcastId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_archived: nextArchived }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(payload.error || 'Failed to update archive state');
+        return;
+      }
+      toast.success(
+        nextArchived ? 'Broadcast archived.' : 'Broadcast restored.',
+      );
+      await fetchData();
+    } catch {
+      toast.error('Network error updating archive status');
+    } finally {
+      setActionBusy(null);
+    }
+  }
+
+  async function handleDelete() {
+    setActionBusy('delete');
+    try {
+      const res = await fetch(`/api/whatsapp/broadcast/${broadcastId}`, {
+        method: 'DELETE',
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(
+          payload.error ||
+            t('toastFailedDelete', { error: `HTTP ${res.status}` }),
+        );
+        return;
+      }
+      toast.success(t('toastDeleted'));
+      router.push('/broadcasts');
+    } catch (err) {
+      toast.error(
+        t('toastFailedDelete', {
+          error: err instanceof Error ? err.message : t('unknownError'),
+        }),
+      );
+    } finally {
+      setActionBusy(null);
+    }
   }
 
   if (loading) {
@@ -324,100 +472,214 @@ export default function BroadcastDetailPage() {
     );
   }
 
-  const status = getBroadcastStatus(broadcast.status);
-
+  const effectiveStatus = resolveEffectiveBroadcastStatus(broadcast);
+  const status = getBroadcastStatus(effectiveStatus);
   const pendingCount = recipients.filter((r) => r.status === 'pending').length;
   const retryableCount = recipients.filter((r) => r.status === 'failed').length;
-  // A campaign whose tab went away sits in 'sending' with recipients
-  // still pending and nothing left to move them. Name that state rather
-  // than leaving a permanently pulsing "sending" badge.
   const isStalled = broadcast.status === 'sending' && pendingCount > 0;
+  const canLaunch =
+    (broadcast.status === 'draft' || broadcast.status === 'scheduled') &&
+    !broadcast.is_archived;
+  const blockUnsafeMutation =
+    broadcast.status === 'sending' || deliveryInFlight;
 
   const funnelSteps: FunnelStep[] = [
-    { label: t('stats.sent'), value: broadcast.sent_count, color: 'bg-primary' },
-    { label: t('stats.delivered'), value: broadcast.delivered_count, color: 'bg-teal-500' },
-    { label: t('stats.read'), value: broadcast.read_count, color: 'bg-blue-500' },
-    { label: t('stats.replied'), value: broadcast.replied_count, color: 'bg-indigo-500' },
+    {
+      label: t('stats.sent'),
+      value: broadcast.sent_count,
+      color: 'bg-primary',
+    },
+    {
+      label: t('stats.delivered'),
+      value: broadcast.delivered_count,
+      color: 'bg-teal-500',
+    },
+    {
+      label: t('stats.read'),
+      value: broadcast.read_count,
+      color: 'bg-blue-500',
+    },
+    {
+      label: t('stats.replied'),
+      value: broadcast.replied_count,
+      color: 'bg-indigo-500',
+    },
   ];
+
+  const deliveryRate =
+    broadcast.total_recipients > 0
+      ? Math.round((broadcast.delivered_count / broadcast.total_recipients) * 100)
+      : 0;
+  const readRate =
+    broadcast.total_recipients > 0
+      ? Math.round((broadcast.read_count / broadcast.total_recipients) * 100)
+      : 0;
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-center gap-4">
+      {/* Header + Management Actions */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-4">
           <Button
             variant="outline"
             size="icon"
             onClick={() => router.push('/broadcasts')}
-            className="border-border"
+            className="mt-0.5 border-border"
           >
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div>
-            <div className="flex items-center gap-3">
-              <h1 className="text-2xl font-bold text-foreground">{broadcast.name}</h1>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl font-bold text-foreground">
+                {broadcast.name}
+              </h1>
               <span
-                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${status.classes}`}
+                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${status.classes}`}
               >
-                {tStatus(status.label)}
+                {effectiveStatus === 'partially_failed'
+                  ? 'Partially Failed'
+                  : effectiveStatus === 'sending'
+                    ? 'Processing'
+                    : tStatus(status.label)}
               </span>
+              {broadcast.is_archived && (
+                <span className="inline-flex items-center rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+                  Archived
+                </span>
+              )}
             </div>
-            <div className="mt-1 flex items-center gap-3 text-sm text-muted-foreground">
-              <span>{t('template', { name: broadcast.template_name })}</span>
-              <span>-</span>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
               <span>
-                {t('createdAt', { date: new Date(broadcast.created_at).toLocaleDateString() })}
+                {t('template', { name: broadcast.template_name })} (
+                {broadcast.template_language})
               </span>
+              <span>Created: {formatDateTime(broadcast.created_at)}</span>
+              {broadcast.sent_at && (
+                <span>Sent: {formatDateTime(broadcast.sent_at)}</span>
+              )}
+              {broadcast.scheduled_at && broadcast.status === 'scheduled' && (
+                <span className="inline-flex items-center gap-1 text-blue-400">
+                  <Calendar className="h-3.5 w-3.5" />
+                  Scheduled: {formatDateTime(broadcast.scheduled_at)}
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Delete — inline-confirm pattern matches the pipeline-settings
-            "Delete Pipeline" flow. Mid-send broadcasts can't be deleted
-            because orphaning in-flight Meta messages would leave the
-            funnel inconsistent. */}
-        {confirmDelete ? (
-          <div className="flex items-center gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-sm">
-            <span className="text-red-300">{t('deletePrompt')}</span>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setConfirmDelete(false)}
-              disabled={deleting}
-              className="h-7 border-border bg-transparent text-muted-foreground hover:bg-muted"
-            >
-              {t('cancel')}
+        {/* Action Toolbar */}
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href={`/broadcasts/${broadcastId}/edit`}>
+            <Button type="button" variant="outline" size="sm" className="gap-1.5">
+              <Pencil className="h-3.5 w-3.5" />
+              <span>
+                {broadcast.status === 'draft' ||
+                broadcast.status === 'scheduled'
+                  ? 'Edit'
+                  : 'Modify / Save Copy'}
+              </span>
             </Button>
+          </Link>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={actionBusy !== null}
+            onClick={handleDuplicate}
+            className="gap-1.5"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            <span>
+              {actionBusy === 'duplicate' ? 'Duplicating...' : 'Duplicate'}
+            </span>
+          </Button>
+
+          {canLaunch && (
             <Button
+              type="button"
               size="sm"
-              onClick={handleDelete}
-              disabled={deleting}
-              className="h-7 bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+              disabled={actionBusy !== null}
+              onClick={() => setConfirmSendOpen(true)}
+              className="gap-1.5 bg-primary font-semibold text-primary-foreground hover:bg-primary/90"
             >
-              {deleting ? t('deleting') : t('confirm')}
+              <Send className="h-3.5 w-3.5" />
+              <span>Send Now</span>
             </Button>
-          </div>
-        ) : (
+          )}
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={blockUnsafeMutation || actionBusy !== null}
+            onClick={handleArchiveToggle}
+            className="gap-1.5"
+          >
+            {broadcast.is_archived ? (
+              <>
+                <ArchiveRestore className="h-3.5 w-3.5" />
+                <span>Restore</span>
+              </>
+            ) : (
+              <>
+                <Archive className="h-3.5 w-3.5" />
+                <span>Archive</span>
+              </>
+            )}
+          </Button>
+
           <Button
             variant="outline"
             size="sm"
-            disabled={broadcast.status === 'sending'}
-            onClick={() => setConfirmDelete(true)}
+            disabled={blockUnsafeMutation || actionBusy !== null}
+            onClick={() => setConfirmDeleteOpen(true)}
             title={
-              broadcast.status === 'sending'
-                ? t('cannotDeleteSending')
-                : t('deleteHover')
+              blockUnsafeMutation ? t('cannotDeleteSending') : t('deleteHover')
             }
-            className="border-red-500/30 bg-transparent text-red-400 hover:bg-red-500/10 disabled:opacity-40"
+            className="gap-1.5 border-red-500/30 bg-transparent text-red-400 hover:bg-red-500/10 disabled:opacity-40"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            {t('delete')}
+            <span>{t('delete')}</span>
           </Button>
-        )}
+        </div>
       </div>
 
-      {/* Resume / retry (issue #472). Only rendered when there is
-          actually something outstanding. */}
+      {/* Campaign Summary Card */}
+      <div className="grid grid-cols-2 gap-3 rounded-xl border border-border bg-card/60 p-4 text-xs sm:grid-cols-5">
+        <div>
+          <p className="text-muted-foreground">Template</p>
+          <p className="mt-1 font-semibold text-foreground">
+            {broadcast.template_name}
+          </p>
+        </div>
+        <div>
+          <p className="text-muted-foreground">Language</p>
+          <p className="mt-1 font-mono font-medium text-foreground">
+            {broadcast.template_language}
+          </p>
+        </div>
+        <div>
+          <p className="text-muted-foreground">Total Recipients</p>
+          <p className="mt-1 font-semibold tabular-nums text-foreground">
+            {broadcast.total_recipients.toLocaleString()}
+          </p>
+        </div>
+        <div>
+          <p className="text-muted-foreground">Delivery Rate</p>
+          <p className="mt-1 font-semibold tabular-nums text-emerald-500">
+            {deliveryRate}%
+          </p>
+        </div>
+        <div>
+          <p className="text-muted-foreground">Read Rate</p>
+          <p className="mt-1 font-semibold tabular-nums text-sky-500">
+            {readRate}%
+          </p>
+        </div>
+      </div>
+
+      {/* Resume / Retry Banner */}
       {!deliveryInFlight && (pendingCount > 0 || retryableCount > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4">
           <div className="text-sm">
@@ -465,7 +727,7 @@ export default function BroadcastDetailPage() {
         </div>
       )}
 
-      {/* Stats — 6 cards: Total / Sent / Delivered / Read / Replied / Failed */}
+      {/* 6 KPI Stat Cards */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <StatCard
           label={t('stats.totalRecipients')}
@@ -513,71 +775,121 @@ export default function BroadcastDetailPage() {
 
       <FunnelChart steps={funnelSteps} />
 
-      {/* Recipients Table */}
-      <div className="rounded-xl border border-border bg-card">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-          <h2 className="text-sm font-medium text-foreground">
-            {statusFilter !== 'all'
-              ? t('recipientsHeader', { filtered: filteredRecipients.length, total: recipients.length })
-              : t('recipientsHeaderAll', { total: recipients.length })}
-          </h2>
-          <div className="flex items-center gap-2">
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="border-border text-muted-foreground hover:bg-muted"
-                  />
-                }
-              >
-                <Filter className="h-3.5 w-3.5" />
-                {statusFilter === 'all'
-                  ? t('allStatuses')
-                  : tStatus(getRecipientStatus(statusFilter).label)}
-                <ChevronDown className="h-3 w-3" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent className="border-border bg-popover">
-                <DropdownMenuItem
-                  onClick={() => setStatusFilter('all')}
-                  className={
-                    statusFilter === 'all' ? 'text-primary' : 'text-popover-foreground'
+      {/* Recipients & Delivery/Read Reports Table */}
+      <div id="recipients" className="rounded-xl border border-border bg-card">
+        <div className="space-y-3 border-b border-border px-4 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* Report Mode Tabs */}
+            <div className="inline-flex flex-wrap rounded-lg border border-border bg-muted/40 p-1">
+              {(
+                [
+                  { id: 'all', label: `All Recipients (${recipients.length})` },
+                  {
+                    id: 'delivery',
+                    label: `Delivery Report (${broadcast.delivered_count})`,
+                  },
+                  {
+                    id: 'read',
+                    label: `Read Report (${broadcast.read_count})`,
+                  },
+                  {
+                    id: 'failed',
+                    label: `Failed (${broadcast.failed_count})`,
+                  },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setReportTab(tab.id);
+                    setStatusFilter('all');
+                  }}
+                  className={cn(
+                    'rounded-md px-3 py-1 text-xs font-medium transition-colors',
+                    reportTab === tab.id
+                      ? 'bg-background text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-52">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={recipientSearch}
+                  onChange={(e) => setRecipientSearch(e.target.value)}
+                  placeholder="Search name or phone..."
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8 gap-1.5 border-border text-xs text-muted-foreground hover:bg-muted"
+                    />
                   }
                 >
-                  {t('allStatuses')}
-                </DropdownMenuItem>
-                {RECIPIENT_STATUSES.map((s) => (
+                  <Filter className="h-3.5 w-3.5" />
+                  {statusFilter === 'all'
+                    ? t('allStatuses')
+                    : tStatus(getRecipientStatus(statusFilter).label)}
+                  <ChevronDown className="h-3 w-3" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-44 border-border bg-popover"
+                >
                   <DropdownMenuItem
-                    key={s}
-                    onClick={() => setStatusFilter(s)}
+                    onClick={() => setStatusFilter('all')}
                     className={
-                      statusFilter === s
+                      statusFilter === 'all'
                         ? 'text-primary'
                         : 'text-popover-foreground'
                     }
                   >
-                    {tStatus(getRecipientStatus(s).label)}
+                    {t('allStatuses')}
                   </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  {RECIPIENT_STATUSES.map((s) => (
+                    <DropdownMenuItem
+                      key={s}
+                      onClick={() => setStatusFilter(s)}
+                      className={
+                        statusFilter === s
+                          ? 'text-primary'
+                          : 'text-popover-foreground'
+                      }
+                    >
+                      {tStatus(getRecipientStatus(s).label)}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
 
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleExport}
-              disabled={recipients.length === 0}
-              className="border-border text-muted-foreground hover:bg-muted"
-            >
-              <Download className="h-3.5 w-3.5" />
-              {t('exportCsv')}
-            </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleExport}
+                disabled={recipients.length === 0}
+                className="h-8 gap-1.5 border-border text-xs text-muted-foreground hover:bg-muted"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {t('exportCsv')}
+              </Button>
+            </div>
           </div>
         </div>
 
         {filteredRecipients.length === 0 ? (
-          <div className="flex h-32 items-center justify-center">
+          <div className="flex h-36 items-center justify-center">
             <p className="text-sm text-muted-foreground">
               {recipients.length === 0
                 ? t('noRecipients')
@@ -589,13 +901,27 @@ export default function BroadcastDetailPage() {
             <Table>
               <TableHeader>
                 <TableRow className="border-border hover:bg-transparent">
-                  <TableHead className="text-muted-foreground">{t('table.contact')}</TableHead>
-                  <TableHead className="text-muted-foreground">{t('table.phone')}</TableHead>
-                  <TableHead className="text-muted-foreground">{t('table.status')}</TableHead>
-                  <TableHead className="text-muted-foreground">{t('table.sent')}</TableHead>
-                  <TableHead className="text-muted-foreground">{t('table.delivered')}</TableHead>
-                  <TableHead className="text-muted-foreground">{t('table.read')}</TableHead>
-                  <TableHead className="text-muted-foreground">{t('table.error')}</TableHead>
+                  <TableHead className="text-muted-foreground">
+                    {t('table.contact')}
+                  </TableHead>
+                  <TableHead className="text-muted-foreground">
+                    {t('table.phone')}
+                  </TableHead>
+                  <TableHead className="text-muted-foreground">
+                    {t('table.status')}
+                  </TableHead>
+                  <TableHead className="text-muted-foreground">
+                    {t('table.sent')}
+                  </TableHead>
+                  <TableHead className="text-muted-foreground">
+                    {t('table.delivered')}
+                  </TableHead>
+                  <TableHead className="text-muted-foreground">
+                    {t('table.read')}
+                  </TableHead>
+                  <TableHead className="text-muted-foreground">
+                    {t('table.error')}
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -606,7 +932,7 @@ export default function BroadcastDetailPage() {
                       <TableCell className="font-medium text-foreground">
                         {recipient.contact?.name ?? t('unknownContact')}
                       </TableCell>
-                      <TableCell className="text-muted-foreground">
+                      <TableCell className="font-mono text-xs text-muted-foreground">
                         {recipient.contact?.phone ?? '-'}
                       </TableCell>
                       <TableCell>
@@ -616,17 +942,17 @@ export default function BroadcastDetailPage() {
                           {tStatus(rStatus.label)}
                         </span>
                       </TableCell>
-                      <TableCell className="text-muted-foreground">
+                      <TableCell className="text-xs text-muted-foreground">
                         {recipient.sent_at
                           ? new Date(recipient.sent_at).toLocaleString()
                           : '-'}
                       </TableCell>
-                      <TableCell className="text-muted-foreground">
+                      <TableCell className="text-xs text-muted-foreground">
                         {recipient.delivered_at
                           ? new Date(recipient.delivered_at).toLocaleString()
                           : '-'}
                       </TableCell>
-                      <TableCell className="text-muted-foreground">
+                      <TableCell className="text-xs text-muted-foreground">
                         {recipient.read_at
                           ? new Date(recipient.read_at).toLocaleString()
                           : '-'}
@@ -642,6 +968,79 @@ export default function BroadcastDetailPage() {
           </div>
         )}
       </div>
+
+      {/* Delete Confirmation Dialog */}
+      <Dialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete broadcast?</DialogTitle>
+            <DialogDescription>
+              Are you sure you want to delete{' '}
+              <span className="font-semibold text-foreground">
+                {broadcast.name}
+              </span>
+              ? Customer contacts and inbox messages will remain untouched.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={actionBusy === 'delete'}
+              onClick={() => setConfirmDeleteOpen(false)}
+            >
+              {t('cancel')}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={actionBusy === 'delete'}
+              onClick={handleDelete}
+            >
+              {actionBusy === 'delete' ? t('deleting') : t('confirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Send Now Confirmation Dialog */}
+      <Dialog open={confirmSendOpen} onOpenChange={setConfirmSendOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Launch broadcast now?</DialogTitle>
+            <DialogDescription>
+              Send{' '}
+              <span className="font-semibold text-foreground">
+                {broadcast.name}
+              </span>{' '}
+              immediately using template{' '}
+              <span className="font-mono text-xs text-foreground">
+                {broadcast.template_name}
+              </span>
+              ?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={actionBusy === 'send'}
+              onClick={() => setConfirmSendOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={actionBusy === 'send'}
+              onClick={handleSendNow}
+              className="gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>{actionBusy === 'send' ? 'Launching...' : 'Send Now'}</span>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

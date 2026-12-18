@@ -73,6 +73,29 @@ export function renewWizardDeliveryLease(
   );
 }
 
+export function hasActiveDeliveryLock(
+  broadcast: {
+    delivery_locked_at?: string | null;
+    delivery_lease_until?: string | null;
+  },
+  now: Date = new Date(),
+): boolean {
+  const nowMs = now.getTime();
+  if (broadcast.delivery_locked_at) {
+    const lockedMs = new Date(broadcast.delivery_locked_at).getTime();
+    if (!Number.isNaN(lockedMs) && nowMs - lockedMs < DELIVERY_LOCK_STALE_MS) {
+      return true;
+    }
+  }
+  if (broadcast.delivery_lease_until) {
+    const leaseMs = new Date(broadcast.delivery_lease_until).getTime();
+    if (!Number.isNaN(leaseMs) && leaseMs > nowMs) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function isBroadcastDeliveryInFlight(
   db: SupabaseClient,
   broadcastId: string

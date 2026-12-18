@@ -44,6 +44,7 @@ interface Step2Props {
   onUpdate: (audience: AudienceConfig) => void;
   onNext: () => void;
   onBack: () => void;
+  hideFooter?: boolean;
 }
 
 export function Step2SelectAudience({
@@ -51,6 +52,7 @@ export function Step2SelectAudience({
   onUpdate,
   onNext,
   onBack,
+  hideFooter = false,
 }: Step2Props) {
   const t = useTranslations('Broadcasts.wizard');
 
@@ -834,19 +836,21 @@ export function Step2SelectAudience({
       )}
 
       {/* Navigation Buttons */}
-      <div className="flex items-center justify-between pt-4 border-t border-border">
-        <Button type="button" variant="outline" onClick={onBack} className="gap-2">
-          <ArrowLeft className="h-4 w-4" /> Back
-        </Button>
-        <Button
-          type="button"
-          onClick={onNext}
-          disabled={!isValid || estimatedCount === 0}
-          className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
-        >
-          Next: Personalize <ArrowRight className="h-4 w-4" />
-        </Button>
-      </div>
+      {!hideFooter && (
+        <div className="flex items-center justify-between pt-4 border-t border-border">
+          <Button type="button" variant="outline" onClick={onBack} className="gap-2">
+            <ArrowLeft className="h-4 w-4" /> Back
+          </Button>
+          <Button
+            type="button"
+            onClick={onNext}
+            disabled={!isValid || estimatedCount === 0}
+            className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
+          >
+            Next: Personalize <ArrowRight className="h-4 w-4" />
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

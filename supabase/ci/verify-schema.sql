@@ -196,6 +196,16 @@ BEGIN
      OR has_function_privilege('authenticated', 'public.expire_stale_human_takeovers(uuid,uuid,integer)', 'EXECUTE') THEN
     RAISE EXCEPTION 'expire_stale_human_takeovers must only be executable by service_role — migration 070 grants are wrong';
   END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'broadcasts' AND column_name = 'is_archived'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'broadcasts' AND column_name = 'sent_at'
+  ) THEN
+    RAISE EXCEPTION 'broadcasts management columns missing — migration 071 did not apply';
+  END IF;
   IF to_regclass('public.whatsapp_template_versions') IS NULL
      OR to_regclass('public.whatsapp_template_submissions') IS NULL THEN
     RAISE EXCEPTION 'whatsapp_template_versions/submissions tables missing — migration 068 did not apply';

@@ -1032,7 +1032,8 @@
         "delivery": "Entrega",
         "read": "Leídos",
         "status": "Estado",
-        "date": "Fecha"
+        "date": "Fecha",
+        "actions": "Acciones"
       },
       "errorLoad": "Error al cargar las difusiones",
       "broadcastInProgress": "Difusión en curso",
@@ -1043,6 +1044,7 @@
       "scheduled": "Programada",
       "sending": "Enviando",
       "sent": "Enviada",
+      "partiallyFailed": "Parcialmente fallida",
       "failed": "Fallida",
       "pending": "Pendiente",
       "delivered": "Entregado",

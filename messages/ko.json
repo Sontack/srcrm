@@ -1032,7 +1032,8 @@
         "delivery": "전달",
         "read": "읽음",
         "status": "상태",
-        "date": "날짜"
+        "date": "날짜",
+        "actions": "작업"
       },
       "errorLoad": "브로드캐스트를 불러오지 못했습니다",
       "broadcastInProgress": "브로드캐스트 진행 중",
@@ -1043,6 +1044,7 @@
       "scheduled": "예약됨",
       "sending": "전송 중",
       "sent": "전송됨",
+      "partiallyFailed": "부분 실패",
       "failed": "실패",
       "pending": "대기 중",
       "delivered": "전달됨",

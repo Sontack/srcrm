@@ -1032,7 +1032,8 @@
         "delivery": "Entrega",
         "read": "Lidas",
         "status": "Status",
-        "date": "Data"
+        "date": "Data",
+        "actions": "Ações"
       },
       "errorLoad": "Falha ao carregar os disparos",
       "broadcastInProgress": "Disparo em andamento",
@@ -1043,6 +1044,7 @@
       "scheduled": "Agendado",
       "sending": "Enviando",
       "sent": "Enviado",
+      "partiallyFailed": "Falha parcial",
       "failed": "Falhou",
       "pending": "Pendente",
       "delivered": "Entregue",
