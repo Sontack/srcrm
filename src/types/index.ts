@@ -279,12 +279,128 @@ export type ContentType =
   | 'image'
   | 'document'
   | 'audio'
+  | 'voice'
   | 'video'
+  | 'sticker'
   | 'location'
+  | 'contacts'
+  | 'order'
+  | 'system'
   | 'template'
   /** Customer tapped a reply button or list row on a message we sent. */
-  | 'interactive';
+  | 'interactive'
+  | 'unsupported';
 export type MessageStatus = 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
+
+export interface MessageEditVersion {
+  text: string;
+  edited_at: string;
+  wamid?: string | null;
+}
+
+export interface WhatsAppSharedContact {
+  name?: {
+    formatted_name?: string;
+    first_name?: string;
+    last_name?: string;
+  };
+  phones?: Array<{
+    phone?: string;
+    wa_id?: string;
+    type?: string;
+  }>;
+  emails?: Array<{
+    email?: string;
+    type?: string;
+  }>;
+  org?: {
+    company?: string;
+    title?: string;
+  };
+}
+
+export interface WhatsAppOrderItem {
+  product_retailer_id: string;
+  quantity: number;
+  item_price?: number;
+  currency?: string;
+}
+
+export interface MessageMetadata {
+  providerRawType?: string;
+  mediaId?: string;
+  fileName?: string | null;
+  fileSize?: number | null;
+  mimeType?: string | null;
+  mediaStatus?: 'ready' | 'expired' | 'failed' | 'pending';
+  mediaError?: string | null;
+  voice?: boolean;
+  animated?: boolean;
+  location?: {
+    latitude?: number;
+    longitude?: number;
+    name?: string | null;
+    address?: string | null;
+    url?: string | null;
+    isLive?: boolean;
+  };
+  contacts?: WhatsAppSharedContact[];
+  order?: {
+    catalog_id?: string;
+    text?: string | null;
+    product_items?: WhatsAppOrderItem[];
+  };
+  system?: {
+    type?: string;
+    body?: string;
+    identity?: string;
+    wa_id?: string;
+  };
+  interactiveType?: string;
+  interactiveDescription?: string | null;
+  referral?: {
+    source_url?: string;
+    source_id?: string;
+    source_type?: string;
+    headline?: string;
+    body?: string;
+  };
+  unsupportedType?: string | null;
+  providerErrorCode?: number | null;
+  providerErrorTitle?: string | null;
+  providerErrorDetails?: string | null;
+  legacyMigrated?: boolean;
+}
+
+export type MessageEventType =
+  | 'message_received'
+  | 'message_sent'
+  | 'message_delivered'
+  | 'message_read'
+  | 'message_edited'
+  | 'message_deleted'
+  | 'reaction_added'
+  | 'reaction_removed'
+  | 'media_downloaded'
+  | 'media_failed'
+  | 'message_processing_failed'
+  | 'unsupported_received';
+
+export interface MessageEventRecord {
+  id: string;
+  account_id: string;
+  conversation_id: string;
+  message_id?: string | null;
+  provider_message_id?: string | null;
+  event_type: MessageEventType;
+  actor_type?: 'customer' | 'business' | 'ai' | 'system' | null;
+  previous_content?: string | null;
+  current_content?: string | null;
+  processing_status: 'completed' | 'failed' | 'partial' | 'unsupported';
+  metadata?: Record<string, unknown>;
+  occurred_at: string;
+  created_at: string;
+}
 
 export interface Message {
   id: string;
@@ -339,6 +455,14 @@ export interface Message {
   forwarded_from_message_id?: string | null;
   forwarded_from_conversation_id?: string | null;
   forwarded_from_sender?: string | null;
+  /** Rich message metadata, verified edits & deletions (migration 072). */
+  message_metadata?: MessageMetadata | null;
+  is_edited?: boolean;
+  edited_at?: string | null;
+  edit_history?: MessageEditVersion[];
+  is_deleted?: boolean;
+  deleted_at?: string | null;
+  deleted_by?: 'customer' | 'business' | 'system' | null;
 }
 
 export type ReactionActor = 'customer' | 'agent';

@@ -21,6 +21,7 @@ const tablesWithoutDomainData = new Set([
   "conversation_events",
   "blocked_numbers",
   "message_forwards",
+  "message_events",
 ]);
 
 function accountScopedTables(): Set<string> {

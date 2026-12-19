@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import type {
   Conversation,
   Message,
+  MessageEventRecord,
   MessageReaction,
   Contact,
   ConversationStatus,
@@ -35,6 +36,7 @@ import {
   Eye,
   ShieldCheck,
   MoreVertical,
+  History,
 } from "lucide-react";
 import {
   Dialog,
@@ -280,6 +282,8 @@ export function MessageThread({
   const [blockReason, setBlockReason] = useState("");
   const [forwardingMessage, setForwardingMessage] = useState<Message | null>(null);
   const [internalEvents, setInternalEvents] = useState<InternalConversationEvent[]>([]);
+  const [messageEvents, setMessageEvents] = useState<MessageEventRecord[]>([]);
+  const [activityOpen, setActivityOpen] = useState(false);
   const [eventsVersion, setEventsVersion] = useState(0);
 
   useEffect(() => {
@@ -314,7 +318,25 @@ export function MessageThread({
       }
     };
 
+    const loadMessageEvents = async () => {
+      try {
+        const supabase = createClient();
+        const { data: evRows } = await supabase
+          .from("message_events")
+          .select("*")
+          .eq("conversation_id", convId)
+          .order("occurred_at", { ascending: false })
+          .limit(100);
+        if (!cancelled && Array.isArray(evRows)) {
+          setMessageEvents(evRows as MessageEventRecord[]);
+        }
+      } catch {
+        // non-fatal before migration runs
+      }
+    };
+
     void syncEventsAndTakeover();
+    void loadMessageEvents();
 
     // When Human Operator mode is active in an open thread, ask the backend every
     // 20 seconds whether the 3-minute database inactivity timeout has elapsed so the
@@ -1397,8 +1419,29 @@ export function MessageThread({
 
           <span className="mx-0.5 hidden h-5 w-px bg-border/80 md:block" />
 
-          {/* Desktop Action Icons (Hide, Block, Refresh, Contact Panel Toggle) */}
+          {/* Desktop Action Icons (Activity History, Hide, Block, Refresh, Contact Panel Toggle) */}
           <div className="hidden items-center gap-1 md:flex">
+            <button
+              type="button"
+              onClick={() => {
+                setEventsVersion((v) => v + 1);
+                setActivityOpen(true);
+              }}
+              title="Message Activity History"
+              aria-label="Message Activity History"
+              className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <History className="h-4 w-4" />
+              {messageEvents.some(
+                (e) =>
+                  e.event_type === "message_edited" ||
+                  e.event_type === "message_deleted" ||
+                  e.event_type === "unsupported_received",
+              ) && (
+                <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-amber-500" />
+              )}
+            </button>
+
             {onManageAction && !(conversation.is_blocked || contact?.is_blocked) && (
               <button
                 type="button"
@@ -1513,6 +1556,16 @@ export function MessageThread({
               <MoreVertical className="h-4 w-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52 border-border bg-popover">
+              <DropdownMenuItem
+                onClick={() => {
+                  setEventsVersion((v) => v + 1);
+                  setActivityOpen(true);
+                }}
+                className="gap-2 text-sm"
+              >
+                <History className="h-4 w-4" />
+                <span>Message Activity History</span>
+              </DropdownMenuItem>
               {onRefresh && (
                 <DropdownMenuItem onClick={handleRefreshClick} className="gap-2 text-sm">
                   <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
@@ -1872,6 +1925,103 @@ export function MessageThread({
               }}
             >
               {t("confirmBlock")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Message Activity History Modal */}
+      <Dialog open={activityOpen} onOpenChange={setActivityOpen}>
+        <DialogContent className="max-w-2xl border-border bg-card">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <History className="h-4 w-4 text-primary" />
+              <span>Message Activity History</span>
+            </DialogTitle>
+            <DialogDescription>
+              Audit log of WhatsApp message receipts, delivery/read updates, edits, deletions, reactions, and media processing.
+            </DialogDescription>
+          </DialogHeader>
+
+          <ScrollArea className="max-h-[60vh] pr-2">
+            {messageEvents.length === 0 ? (
+              <div className="py-10 text-center text-xs text-muted-foreground">
+                No message lifecycle events recorded for this conversation yet. New incoming/outgoing messages, delivery receipts, edits, and deletions will appear here automatically.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {messageEvents.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="rounded-lg border border-border bg-background/60 p-3 text-xs space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "text-[10px] font-semibold uppercase tracking-wide",
+                            ev.event_type === "message_deleted" ||
+                              ev.event_type === "message_processing_failed" ||
+                              ev.event_type === "media_failed"
+                              ? "border-rose-500/40 bg-rose-500/10 text-rose-500"
+                              : ev.event_type === "message_edited" ||
+                                  ev.event_type === "unsupported_received"
+                                ? "border-amber-500/40 bg-amber-500/10 text-amber-500"
+                                : "border-primary/40 bg-primary/10 text-primary",
+                          )}
+                        >
+                          {ev.event_type.replace(/_/g, " ")}
+                        </Badge>
+                        {ev.actor_type && (
+                          <span className="text-[11px] capitalize text-muted-foreground">
+                            {ev.actor_type}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-muted-foreground">
+                        {format(new Date(ev.occurred_at), "PPp")}
+                      </span>
+                    </div>
+
+                    {ev.previous_content && (
+                      <div className="rounded bg-muted/60 px-2 py-1 text-[11px]">
+                        <span className="font-semibold text-muted-foreground">
+                          Previous:{" "}
+                        </span>
+                        <span className="whitespace-pre-wrap break-words text-foreground">
+                          {ev.previous_content}
+                        </span>
+                      </div>
+                    )}
+                    {ev.current_content && (
+                      <div className="rounded bg-muted/40 px-2 py-1 text-[11px]">
+                        <span className="font-semibold text-muted-foreground">
+                          Content:{" "}
+                        </span>
+                        <span className="whitespace-pre-wrap break-words text-foreground">
+                          {ev.current_content}
+                        </span>
+                      </div>
+                    )}
+                    {ev.provider_message_id && (
+                      <p className="truncate font-mono text-[10px] text-muted-foreground/75">
+                        wamid: {ev.provider_message_id}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </ScrollArea>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setActivityOpen(false)}
+            >
+              Close
             </Button>
           </DialogFooter>
         </DialogContent>

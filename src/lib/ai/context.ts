@@ -2,20 +2,19 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ChatMessage } from './types'
 import { aiContextMessageLimit } from './defaults'
 import { isInternalCrmSystemMessage } from './intent-analyzer'
+import { extractAiContextText } from '@/lib/whatsapp/inbound-message-parser'
+import type { Message } from '@/types'
 
-interface DbMessage {
-  sender_type: 'customer' | 'agent' | 'bot'
-  content_text: string | null
-}
+type DbMessage = Pick<
+  Message,
+  'sender_type' | 'content_type' | 'content_text' | 'is_deleted' | 'message_metadata'
+>
 
 /**
- * Fetch the last N text messages of a conversation and map them to the
- * provider-neutral chat shape. Customer messages become `user`; agent
- * and bot messages become `assistant`. Non-text messages (media,
- * templates, interactive) are excluded — they carry no text to model.
- *
- * Ordered oldest-first (chronological) so the transcript reads
- * naturally and the most recent customer message lands last.
+ * Fetch the last N messages of a conversation and map them to the
+ * provider-neutral chat shape. Includes text, media captions, locations,
+ * shared contacts, and catalog orders while excluding deleted, system,
+ * internal CRM, and unsupported placeholder rows.
  */
 export async function buildConversationContext(
   db: SupabaseClient,
@@ -24,19 +23,23 @@ export async function buildConversationContext(
 ): Promise<ChatMessage[]> {
   const { data, error } = await db
     .from('messages')
-    .select('sender_type, content_text')
+    .select('sender_type, content_type, content_text, is_deleted, message_metadata')
     .eq('conversation_id', conversationId)
-    .eq('content_type', 'text')
     .order('created_at', { ascending: false })
     .limit(limit)
 
   if (error) throw error
 
   const rows = ((data ?? []) as DbMessage[]).reverse()
-  return rows
-    .filter((m) => m.content_text && m.content_text.trim() && !isInternalCrmSystemMessage(m.content_text))
-    .map((m) => ({
+  const out: ChatMessage[] = []
+  for (const m of rows) {
+    if (m.content_text && isInternalCrmSystemMessage(m.content_text)) continue
+    const text = extractAiContextText(m)
+    if (!text) continue
+    out.push({
       role: m.sender_type === 'customer' ? 'user' : 'assistant',
-      content: m.content_text!.trim(),
-    }))
+      content: text,
+    })
+  }
+  return out
 }

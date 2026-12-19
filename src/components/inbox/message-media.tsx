@@ -7,6 +7,7 @@ import {
   ImageOff,
   Loader2,
   Maximize2,
+  Mic,
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -15,6 +16,7 @@ import { cn } from "@/lib/utils";
 import type { Message } from "@/types";
 import { downloadMediaMessage } from "@/lib/media/download";
 import { shouldDownloadDocumentClick } from "@/lib/media/document-click";
+import { formatFileSize } from "@/lib/whatsapp/inbound-message-parser";
 import { useMediaBlobUrl } from "@/hooks/use-media-blob-url";
 
 /**
@@ -227,21 +229,31 @@ export function MediaVideoBubble({
 export function MediaAudioBubble({
   message,
   t,
+  isVoiceNote = false,
 }: {
   message: Message;
   t: Translator;
+  isVoiceNote?: boolean;
 }) {
   const { downloading, download } = useMediaDownload(message, t);
 
   return (
-    <div className="flex items-center gap-2">
-      <audio src={message.media_url} controls className="max-w-60" />
-      <MediaActionButton
-        icon={Download}
-        label={t("download")}
-        onClick={download}
-        busy={downloading}
-      />
+    <div className="space-y-1">
+      {isVoiceNote && (
+        <div className="flex items-center gap-1 text-[10px] font-medium opacity-80">
+          <Mic className="h-3 w-3" />
+          <span>Voice Note</span>
+        </div>
+      )}
+      <div className="flex items-center gap-2">
+        <audio src={message.media_url} controls className="max-w-60" />
+        <MediaActionButton
+          icon={Download}
+          label={t("download")}
+          onClick={download}
+          busy={downloading}
+        />
+      </div>
     </div>
   );
 }
@@ -254,30 +266,55 @@ export function MediaDocumentBubble({
   t: Translator;
 }) {
   const { downloading, download } = useMediaDownload(message, t);
+  const meta = message.message_metadata;
+  const displayFileName = meta?.fileName || message.content_text || t("document");
+  const sizeLabel = formatFileSize(meta?.fileSize);
+  const mimeLabel =
+    meta?.mimeType?.split("/")[1]?.toUpperCase() ||
+    message.media_type?.split("/")[1]?.toUpperCase() ||
+    null;
+  const showCaptionSeparately =
+    Boolean(meta?.fileName) &&
+    Boolean(message.content_text) &&
+    message.content_text !== meta?.fileName;
 
   return (
-    <div className="flex items-center gap-2">
-      <a
-        href={message.media_url}
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={(event) => {
-          if (!shouldDownloadDocumentClick(message.media_url, event)) return;
-          event.preventDefault();
-          void download();
-        }}
-        aria-busy={downloading || undefined}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-sm hover:bg-muted"
-      >
-        <FileText className="h-5 w-5 shrink-0 text-muted-foreground" />
-        <span className="truncate">{message.content_text || t("document")}</span>
-      </a>
-      <MediaActionButton
-        icon={Download}
-        label={t("download")}
-        onClick={download}
-        busy={downloading}
-      />
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-2">
+        <a
+          href={message.media_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(event) => {
+            if (!shouldDownloadDocumentClick(message.media_url, event)) return;
+            event.preventDefault();
+            void download();
+          }}
+          aria-busy={downloading || undefined}
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg bg-background/20 px-3 py-2 text-sm hover:bg-background/30"
+        >
+          <FileText className="h-5 w-5 shrink-0 opacity-80" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-medium">{displayFileName}</p>
+            {(mimeLabel || sizeLabel) && (
+              <p className="text-[10px] opacity-75">
+                {[mimeLabel, sizeLabel].filter(Boolean).join(" • ")}
+              </p>
+            )}
+          </div>
+        </a>
+        <MediaActionButton
+          icon={Download}
+          label={t("download")}
+          onClick={download}
+          busy={downloading}
+        />
+      </div>
+      {showCaptionSeparately && (
+        <p className="whitespace-pre-wrap break-words text-sm">
+          {message.content_text}
+        </p>
+      )}
     </div>
   );
 }

@@ -211,6 +211,13 @@ BEGIN
     RAISE EXCEPTION 'whatsapp_template_versions/submissions tables missing — migration 068 did not apply';
   END IF;
 
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'messages' AND column_name = 'message_metadata'
+  ) OR to_regclass('public.message_events') IS NULL THEN
+    RAISE EXCEPTION 'messages.message_metadata or public.message_events missing — migration 072 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

@@ -42,6 +42,7 @@ import {
 } from '@/lib/whatsapp/phone-utils';
 import { resolveContactSendTarget } from '@/lib/whatsapp/wa-identity';
 import { applyPendingMessageStatuses } from '@/lib/whatsapp/message-status-sync';
+import { recordMessageEvent } from '@/lib/whatsapp/message-events';
 import { isRecipientBlocked } from '@/lib/inbox/blocking';
 import type { MessageTemplate } from '@/types';
 import {
@@ -558,6 +559,19 @@ export async function sendMessageToConversation(
   }
 
   await applyPendingMessageStatuses(supabaseAdmin(), accountId, waMessageId);
+
+  await recordMessageEvent(supabaseAdmin(), {
+    accountId,
+    conversationId,
+    messageId: messageRecord.id,
+    providerMessageId: waMessageId,
+    eventType: 'message_sent',
+    actorType: senderId ? 'business' : 'ai',
+    currentContent: persistedText ?? null,
+    processingStatus: 'completed',
+    metadata: { contentType: messageType, templateName: templateName ?? null },
+    occurredAt: messageRecord.created_at ?? new Date().toISOString(),
+  });
 
   const lastMessageText =
     messageType === 'interactive'

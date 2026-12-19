@@ -40,6 +40,7 @@ function galleryKind(message: Message): MediaGalleryKind | null {
 export function collectMediaGallery(messages: Message[]): MediaGalleryItem[] {
   const items: MediaGalleryItem[] = [];
   for (const message of messages) {
+    if (message.is_deleted) continue;
     const kind = galleryKind(message);
     if (!kind || !message.media_url) continue;
     items.push({

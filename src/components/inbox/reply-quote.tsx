@@ -77,18 +77,26 @@ export function ReplyQuote({
 
 /** Build the one-line preview text shown inside a reply quote. */
 export function buildReplyPreview(message: Message, t: ReturnType<typeof useTranslations>): string {
+  if (message.is_deleted) return "🚫 This message was deleted.";
   if (message.content_text) return message.content_text;
   switch (message.content_type) {
     case "image":
       return t("photo");
+    case "sticker":
+      return "Sticker";
     case "video":
       return t("video");
     case "audio":
-      return t("audio");
+    case "voice":
+      return message.content_type === "voice" ? "Voice message" : t("audio");
     case "document":
-      return t("document");
+      return message.message_metadata?.fileName || t("document");
     case "location":
       return t("location");
+    case "contacts":
+      return "Contact card";
+    case "order":
+      return "Catalog order";
     case "template":
       return t("template");
     default:
