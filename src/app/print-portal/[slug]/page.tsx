@@ -21,14 +21,18 @@ import {
 import { useParams } from 'next/navigation';
 import type {
   PrintDocumentLayoutPreset,
+  PrintPassportPackage,
+  PrintPassportPreset,
   PrintServiceCatalogItem,
 } from '@/types';
 import {
   calculateCatalogOrderPrice,
   DEFAULT_DOCUMENT_LAYOUT_PRESETS,
+  DEFAULT_PASSPORT_PACKAGES,
   DEFAULT_PORTAL_PRICING,
   DEFAULT_SERVICE_CATALOG,
 } from '@/lib/print-studio/portal-pricing';
+import { DEFAULT_PASSPORT_PRESETS } from '@/lib/print-studio/constants';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -54,6 +58,9 @@ interface PortalMeta {
   pricing?: typeof DEFAULT_PORTAL_PRICING;
   serviceCatalog?: PrintServiceCatalogItem[];
   documentLayoutPresets?: PrintDocumentLayoutPreset[];
+  passportPackages?: PrintPassportPackage[];
+  passportPresets?: PrintPassportPreset[];
+  defaultPassportPresetId?: string;
 }
 
 interface SubmittedOrder {
@@ -61,6 +68,8 @@ interface SubmittedOrder {
   jobCode: string;
   statusToken: string;
   serviceName?: string;
+  packageName?: string | null;
+  passportPresetName?: string | null;
   documentLayout?: string;
   frontBackRequired?: boolean;
   estimatedAmountInr: number;
@@ -73,6 +82,7 @@ interface SubmittedOrder {
   qualityStatus: string;
   qualityIssues: string[];
   previewUrl: string | null;
+  singlePassportPreviewUrl?: string | null;
   frontPreviewUrl?: string | null;
   backPreviewUrl?: string | null;
   arrangedPreviewUrl?: string | null;
@@ -94,6 +104,8 @@ export default function PublicCustomerPrintPortalPage() {
 
   const [serviceGroup, setServiceGroup] = useState<PortalServiceGroup>('xerox');
   const [selectedServiceId, setSelectedServiceId] = useState<string>('xerox_a4_bw');
+  const [selectedPackageId, setSelectedPackageId] = useState<string>('pkg_standard_6');
+  const [selectedPassportPresetId, setSelectedPassportPresetId] = useState<string>('indian_passport_35x45');
   const [selectedLayoutId, setSelectedLayoutId] = useState<string>('small_voter_vertical');
   const [customArrange, setCustomArrange] = useState<'preset' | 'vertical' | 'horizontal'>('preset');
 
@@ -150,6 +162,35 @@ export default function PublicCustomerPrintPortalPage() {
         ? meta.documentLayoutPresets
         : DEFAULT_DOCUMENT_LAYOUT_PRESETS,
     [meta?.documentLayoutPresets],
+  );
+
+  const passportPackages = useMemo(
+    () =>
+      meta?.passportPackages && meta.passportPackages.length > 0
+        ? meta.passportPackages
+        : DEFAULT_PASSPORT_PACKAGES,
+    [meta?.passportPackages],
+  );
+
+  const passportPresets = useMemo(
+    () =>
+      meta?.passportPresets && meta.passportPresets.length > 0
+        ? meta.passportPresets
+        : DEFAULT_PASSPORT_PRESETS,
+    [meta?.passportPresets],
+  );
+
+  const activePackage = useMemo(
+    () => passportPackages.find((p) => p.id === selectedPackageId) ?? passportPackages[0] ?? null,
+    [passportPackages, selectedPackageId],
+  );
+
+  const activePassportPreset = useMemo(
+    () =>
+      passportPresets.find((p) => p.id === selectedPassportPresetId) ??
+      passportPresets[0] ??
+      DEFAULT_PASSPORT_PRESETS[0],
+    [passportPresets, selectedPassportPresetId],
   );
 
   // Filter catalog cleanly by separated service group
@@ -224,6 +265,7 @@ export default function PublicCustomerPrintPortalPage() {
           : 'document';
     return calculateCatalogOrderPrice({
       service: activeService,
+      passportPackage: serviceGroup === 'passport' ? activePackage : null,
       serviceType: st,
       pageCount: 1,
       copies,
@@ -232,7 +274,7 @@ export default function PublicCustomerPrintPortalPage() {
       paperSize,
       pricing: meta?.pricing ?? DEFAULT_PORTAL_PRICING,
     });
-  }, [activeService, serviceGroup, copies, duplexMode, paperSize, meta?.pricing]);
+  }, [activeService, activePackage, serviceGroup, copies, duplexMode, paperSize, meta?.pricing]);
 
   const pickSideFile = (side: 'front' | 'back', picked: File | null | undefined) => {
     if (!picked) return;
@@ -285,6 +327,10 @@ export default function PublicCustomerPrintPortalPage() {
       fd.append('customerName', customerName.trim());
       fd.append('customerPhone', customerPhone.trim());
       fd.append('serviceId', activeService?.id || '');
+      if (serviceGroup === 'passport' && activePackage) {
+        fd.append('packageId', activePackage.id);
+        fd.append('passportPresetId', activePassportPreset.id);
+      }
       fd.append(
         'serviceType',
         serviceGroup === 'passport'
@@ -296,7 +342,12 @@ export default function PublicCustomerPrintPortalPage() {
       fd.append('paperSize', paperSize);
       fd.append('colorMode', serviceGroup === 'xerox' ? 'bw' : activeService?.colorMode || 'color');
       fd.append('duplexMode', duplexMode);
-      fd.append('copies', String(Math.max(copies, activeService?.minQuantity || 1)));
+      fd.append(
+        'copies',
+        serviceGroup === 'passport' && activePackage
+          ? String(activePackage.copies)
+          : String(Math.max(copies, activeService?.minQuantity || 1)),
+      );
       if (frontBackRequired && activeLayout) {
         fd.append('frontBackRequired', 'true');
         fd.append('documentLayout', activeLayout.id);
@@ -608,104 +659,156 @@ export default function PublicCustomerPrintPortalPage() {
               </div>
             </div>
 
-            {/* Specific Enabled Plan inside Selected Group */}
-            {servicesInGroup.length > 0 && (
-              <div>
-                <Label className="text-xs text-slate-300">2. Select Specific Size / Plan</Label>
-                <div className="grid grid-cols-1 gap-2 mt-1.5 sm:grid-cols-2">
-                  {servicesInGroup.map((svc) => (
-                    <button
-                      key={svc.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedServiceId(svc.id);
-                        setPaperSize(svc.paperSize);
-                        setCopies(Math.max(1, svc.minQuantity || 1));
-                        if (svc.defaultLayoutId) setSelectedLayoutId(svc.defaultLayoutId);
-                      }}
-                      className={`rounded-xl border p-2.5 text-left transition-colors flex items-center justify-between gap-2 ${
-                        activeService?.id === svc.id
-                          ? 'border-sky-400 bg-sky-500/15 text-white'
-                          : 'border-slate-700 bg-slate-950 text-slate-300'
-                      }`}
-                    >
-                      <div>
-                        <div className="font-semibold">{svc.name}</div>
-                        <div className="text-[10px] text-slate-400">
-                          {svc.paperSize} • {svc.colorMode === 'bw' ? 'B&W Only' : 'Colour'}
-                          {svc.minQuantity > 1 ? ` • Min ${svc.minQuantity}` : ''}
-                        </div>
-                      </div>
-                      <Badge variant="outline" className="border-emerald-500/40 text-emerald-300 shrink-0">
-                        ₹{svc.pricePerUnitInr}
-                      </Badge>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Service-Specific Options (Never mixes Document Xerox with Photo Colour Options!) */}
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              <div>
-                <Label className="text-xs text-slate-300">Paper Size</Label>
-                <select
-                  value={paperSize}
-                  onChange={(e) => setPaperSize(e.target.value)}
-                  className="mt-1 h-9 w-full rounded-md border border-slate-700 bg-slate-950 px-2 text-xs"
-                >
-                  {(activeService?.allowedPaperSizes?.length
-                    ? activeService.allowedPaperSizes
-                    : [activeService?.paperSize || 'A4']
-                  ).map((sz) => (
-                    <option key={sz} value={sz}>
-                      {sz}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {serviceGroup === 'xerox' ? (
+            {/* Service-Specific Options: Passport Photo uses Presets + Packages ONLY (no shop printer/paper exposure) */}
+            {serviceGroup === 'passport' ? (
+              <div className="space-y-4">
                 <div>
-                  <Label className="text-xs text-slate-300">Print Sides (B&amp;W Only)</Label>
+                  <Label className="text-xs text-slate-300">2. Choose Passport / ID Photo Size</Label>
                   <select
-                    value={duplexMode}
-                    onChange={(e) =>
-                      setDuplexMode(e.target.value === 'double' ? 'double' : 'single')
-                    }
-                    className="mt-1 h-9 w-full rounded-md border border-slate-700 bg-slate-950 px-2 text-xs"
+                    value={selectedPassportPresetId}
+                    onChange={(e) => setSelectedPassportPresetId(e.target.value)}
+                    className="mt-1.5 h-9 w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 text-xs"
                   >
-                    <option value="single">Single-Sided (B&amp;W)</option>
-                    {activeService?.allowDoubleSided && (
-                      <option value="double">Double-Sided (B&amp;W)</option>
-                    )}
+                    {passportPresets.map((pr) => (
+                      <option key={pr.id} value={pr.id}>
+                        {pr.name} ({pr.width_mm} × {pr.height_mm} mm)
+                      </option>
+                    ))}
                   </select>
                 </div>
-              ) : (
+
                 <div>
-                  <Label className="text-xs text-slate-300">Colour Mode</Label>
-                  <div className="mt-1 h-9 flex items-center rounded-md border border-slate-800 bg-slate-950/60 px-2.5 text-slate-300">
-                    {activeService?.colorMode === 'bw'
-                      ? 'Black & White'
-                      : 'Full Colour Printing'}
+                  <Label className="text-xs text-slate-300">3. Select Photo Copy Package *</Label>
+                  <div className="grid grid-cols-1 gap-2 mt-1.5 sm:grid-cols-3">
+                    {passportPackages.map((pkg) => (
+                      <button
+                        key={pkg.id}
+                        type="button"
+                        onClick={() => setSelectedPackageId(pkg.id)}
+                        className={`rounded-xl border p-3 text-left transition-colors space-y-1 ${
+                          activePackage?.id === pkg.id
+                            ? 'border-emerald-500 bg-emerald-500/15 text-white'
+                            : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-sm">{pkg.name}</span>
+                          <Badge
+                            variant="outline"
+                            className="border-emerald-500/50 text-emerald-300 font-bold"
+                          >
+                            ₹{pkg.priceInr}
+                          </Badge>
+                        </div>
+                        <div className="text-[11px] font-semibold text-sky-300">
+                          {pkg.copies} Copies
+                        </div>
+                        {pkg.description && (
+                          <div className="text-[10px] text-slate-400">{pkg.description}</div>
+                        )}
+                      </button>
+                    ))}
                   </div>
                 </div>
-              )}
-
-              <div>
-                <Label className="text-xs text-slate-300">
-                  {serviceGroup === 'passport' ? 'Sheets' : 'Copies'}
-                </Label>
-                <Input
-                  type="number"
-                  min={activeService?.minQuantity || 1}
-                  max={200}
-                  value={copies}
-                  onChange={(e) => setCopies(Number(e.target.value))}
-                  className="mt-1 h-9 bg-slate-950 border-slate-700 text-xs"
-                />
               </div>
-            </div>
+            ) : (
+              <>
+                {servicesInGroup.length > 0 && (
+                  <div>
+                    <Label className="text-xs text-slate-300">2. Select Specific Size / Plan</Label>
+                    <div className="grid grid-cols-1 gap-2 mt-1.5 sm:grid-cols-2">
+                      {servicesInGroup.map((svc) => (
+                        <button
+                          key={svc.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedServiceId(svc.id);
+                            setPaperSize(svc.paperSize);
+                            setCopies(Math.max(1, svc.minQuantity || 1));
+                            if (svc.defaultLayoutId) setSelectedLayoutId(svc.defaultLayoutId);
+                          }}
+                          className={`rounded-xl border p-2.5 text-left transition-colors flex items-center justify-between gap-2 ${
+                            activeService?.id === svc.id
+                              ? 'border-sky-400 bg-sky-500/15 text-white'
+                              : 'border-slate-700 bg-slate-950 text-slate-300'
+                          }`}
+                        >
+                          <div>
+                            <div className="font-semibold">{svc.name}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {svc.paperSize} • {svc.colorMode === 'bw' ? 'B&W Only' : 'Colour'}
+                              {svc.minQuantity > 1 ? ` • Min ${svc.minQuantity}` : ''}
+                            </div>
+                          </div>
+                          <Badge variant="outline" className="border-emerald-500/40 text-emerald-300 shrink-0">
+                            ₹{svc.pricePerUnitInr}
+                          </Badge>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  <div>
+                    <Label className="text-xs text-slate-300">Requested Output Size</Label>
+                    <select
+                      value={paperSize}
+                      onChange={(e) => setPaperSize(e.target.value)}
+                      className="mt-1 h-9 w-full rounded-md border border-slate-700 bg-slate-950 px-2 text-xs"
+                    >
+                      {(activeService?.allowedPaperSizes?.length
+                        ? activeService.allowedPaperSizes
+                        : [activeService?.paperSize || 'A4']
+                      ).map((sz) => (
+                        <option key={sz} value={sz}>
+                          {sz}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {serviceGroup === 'xerox' ? (
+                    <div>
+                      <Label className="text-xs text-slate-300">Print Sides (B&amp;W Only)</Label>
+                      <select
+                        value={duplexMode}
+                        onChange={(e) =>
+                          setDuplexMode(e.target.value === 'double' ? 'double' : 'single')
+                        }
+                        className="mt-1 h-9 w-full rounded-md border border-slate-700 bg-slate-950 px-2 text-xs"
+                      >
+                        <option value="single">Single-Sided (B&amp;W)</option>
+                        {activeService?.allowDoubleSided && (
+                          <option value="double">Double-Sided (B&amp;W)</option>
+                        )}
+                      </select>
+                    </div>
+                  ) : (
+                    <div>
+                      <Label className="text-xs text-slate-300">Colour Mode</Label>
+                      <div className="mt-1 h-9 flex items-center rounded-md border border-slate-800 bg-slate-950/60 px-2.5 text-slate-300">
+                        {activeService?.colorMode === 'bw'
+                          ? 'Black & White'
+                          : 'Full Colour Printing'}
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <Label className="text-xs text-slate-300">Copies</Label>
+                    <Input
+                      type="number"
+                      min={activeService?.minQuantity || 1}
+                      max={200}
+                      value={copies}
+                      onChange={(e) => setCopies(Number(e.target.value))}
+                      className="mt-1 h-9 bg-slate-950 border-slate-700 text-xs"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
 
             {/* Front & Back Document Layout Preset Selector */}
             {frontBackRequired && (
@@ -1012,13 +1115,15 @@ export default function PublicCustomerPrintPortalPage() {
 
             <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
               <div>
-                <div className="text-slate-400">Service</div>
-                <div className="font-semibold truncate">{order.serviceName || 'Print'}</div>
+                <div className="text-slate-400">Service / Package</div>
+                <div className="font-semibold truncate">
+                  {order.packageName || order.serviceName || 'Print'}
+                </div>
               </div>
               <div>
-                <div className="text-slate-400">Copies &amp; Paper</div>
+                <div className="text-slate-400">Ordered Copies</div>
                 <div className="font-semibold">
-                  {order.copies}× ({order.paperSize}, {order.colorMode.toUpperCase()})
+                  {order.copies}× ({order.colorMode.toUpperCase()})
                 </div>
               </div>
               <div>
@@ -1035,18 +1140,40 @@ export default function PublicCustomerPrintPortalPage() {
               </div>
             </div>
 
-            {/* Arranged A4 Preview (Server-rendered) */}
-            {order.arrangedPreviewUrl && (
-              <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 space-y-2 text-center">
-                <div className="font-semibold text-sky-300">
-                  Arranged Print Output Preview ({order.documentLayout})
+            {/* AI Identity-Preserved Passport Photo Crop + Print Sheet Preview */}
+            {(order.singlePassportPreviewUrl || order.arrangedPreviewUrl) && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 space-y-3">
+                <div className="font-semibold text-sky-300 text-center">
+                  AI-Prepared Print Preview ({order.passportPresetName || order.documentLayout})
                 </div>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={order.arrangedPreviewUrl}
-                  alt="Arranged Front & Back Print Preview"
-                  className="max-h-72 mx-auto rounded border border-slate-700 bg-white object-contain"
-                />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 items-center">
+                  {order.singlePassportPreviewUrl && (
+                    <div className="rounded-lg border border-slate-800 bg-slate-900 p-2 text-center space-y-1">
+                      <div className="text-[10px] text-emerald-400 font-semibold">
+                        Identity-Preserved Studio Crop
+                      </div>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={order.singlePassportPreviewUrl}
+                        alt="AI Cropped Passport Photo"
+                        className="max-h-44 mx-auto rounded border border-slate-700 bg-white object-contain"
+                      />
+                    </div>
+                  )}
+                  {order.arrangedPreviewUrl && (
+                    <div className="rounded-lg border border-slate-800 bg-slate-900 p-2 text-center space-y-1">
+                      <div className="text-[10px] text-sky-300 font-semibold">
+                        Ready Output Preview ({order.copies} copies)
+                      </div>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={order.arrangedPreviewUrl}
+                        alt="Arranged Print Output Preview"
+                        className="max-h-56 mx-auto rounded border border-slate-700 bg-white object-contain"
+                      />
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

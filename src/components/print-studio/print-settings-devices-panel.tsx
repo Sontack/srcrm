@@ -1509,8 +1509,10 @@ export function PrintSettingsDevicesPanel({
         </div>
       )}
 
-      {/* TAB G: CUSTOMER UPLOAD PORTAL, QR CODE & TWO-MODE PAYMENTS */}
-      {subTab === 'portal_payments' && <PortalPaymentSettingsPanel canEdit={canEdit} />}
+      {/* TAB G: CUSTOMER UPLOAD PORTAL, QR CODE, PACKAGES, PRINTER ROUTING & BATCH RULES */}
+      {subTab === 'portal_payments' && (
+        <PortalPaymentSettingsPanel canEdit={canEdit} devices={devices} />
+      )}
     </div>
   );
 }

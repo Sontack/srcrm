@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import {
+  notifyAdminsPrintApprovalReady,
+  resolveApprovalNotificationSettings,
   triggerAutoPrintIfEligible,
   verifyRazorpayPaymentSignature,
   verifyRazorpayWebhookSignature,
@@ -44,7 +46,7 @@ export async function POST(request: Request) {
 
     const { data: portal } = await db
       .from('print_portal_settings')
-      .select('payment_webhook_secret_encrypted, auto_print_verified_paid')
+      .select('payment_webhook_secret_encrypted, approval_notification_settings')
       .eq('account_id', accountId)
       .maybeSingle();
 
@@ -62,19 +64,22 @@ export async function POST(request: Request) {
     if (payload.event === 'payment.captured' || payload.event === 'order.paid') {
       const paidInr = Number(((entity?.amount ?? 0) / 100).toFixed(2));
       const nowIso = new Date().toISOString();
-      await db
+      const { data: updatedJob } = await db
         .from('print_jobs')
         .update({
           payment_status: 'paid',
           paid_amount_inr: paidInr,
           payment_reference: String(entity?.id ?? entity?.order_id ?? ''),
           payment_verified_at: nowIso,
-          workflow_stage: 'approved',
-          status: 'ready_to_print',
+          // Always stop at Admin Approval Pending — NEVER auto-print without explicit Admin click
+          workflow_stage: 'approval_pending',
+          status: 'waiting_admin_approval',
           updated_at: nowIso,
         })
         .eq('id', jobId)
-        .eq('account_id', accountId);
+        .eq('account_id', accountId)
+        .select('job_code, customer_name, package_name, service_name, job_type, copies')
+        .maybeSingle();
 
       await db.from('print_payment_events').insert({
         account_id: accountId,
@@ -86,15 +91,22 @@ export async function POST(request: Request) {
         provider_payment_id: entity?.id ?? null,
         provider_order_id: entity?.order_id ?? null,
         signature_verified: true,
-        notes: `Verified via Razorpay webhook (${payload.event}).`,
+        notes: `Verified via Razorpay webhook (${payload.event}). Sent to CRM Admin Approval Queue.`,
       });
 
-      if (portal.auto_print_verified_paid) {
-        await triggerAutoPrintIfEligible(db, {
+      const notifSettings = resolveApprovalNotificationSettings(portal.approval_notification_settings);
+      if (notifSettings.notifyOnPaidOrder && updatedJob) {
+        await notifyAdminsPrintApprovalReady(db, {
           accountId,
-          printJobId: jobId,
-          actorUserId: null,
-          reason: 'Auto-queued immediately after cryptographic Razorpay webhook payment confirmation.',
+          jobId,
+          jobCode: String(updatedJob.job_code),
+          customerName: String(updatedJob.customer_name || 'Customer'),
+          packageLabel: String(
+            updatedJob.package_name || updatedJob.service_name || updatedJob.job_type,
+          ),
+          copies: Number(updatedJob.copies || 1),
+          paymentStatus: 'paid',
+          estimatedAmountInr: paidInr,
         });
       }
     }
@@ -120,7 +132,7 @@ export async function POST(request: Request) {
 
     const { data: job } = await db
       .from('print_jobs')
-      .select('id, account_id, estimated_amount_inr')
+      .select('id, account_id, job_code, customer_name, package_name, service_name, job_type, copies, estimated_amount_inr')
       .eq('id', jobId)
       .maybeSingle();
 
@@ -128,7 +140,7 @@ export async function POST(request: Request) {
 
     const { data: portal } = await db
       .from('print_portal_settings')
-      .select('payment_gateway_secret_encrypted, auto_print_verified_paid')
+      .select('payment_gateway_secret_encrypted, approval_notification_settings')
       .eq('account_id', job.account_id)
       .maybeSingle();
 
@@ -166,8 +178,9 @@ export async function POST(request: Request) {
         paid_amount_inr: job.estimated_amount_inr,
         payment_reference: paymentId,
         payment_verified_at: nowIso,
-        workflow_stage: 'approved',
-        status: 'ready_to_print',
+        // Keep in Approval Pending until Admin explicitly clicks Approve & Print
+        workflow_stage: 'approval_pending',
+        status: 'waiting_admin_approval',
         updated_at: nowIso,
       })
       .eq('id', job.id);
@@ -182,19 +195,28 @@ export async function POST(request: Request) {
       provider_payment_id: paymentId,
       provider_order_id: orderId,
       signature_verified: true,
-      notes: 'HMAC-SHA256 verified Razorpay payment.',
+      notes: 'HMAC-SHA256 verified Razorpay payment. Awaiting explicit Admin Print Approval.',
     });
 
-    if (portal.auto_print_verified_paid) {
-      await triggerAutoPrintIfEligible(db, {
+    const notifSettings = resolveApprovalNotificationSettings(portal.approval_notification_settings);
+    if (notifSettings.notifyOnPaidOrder) {
+      await notifyAdminsPrintApprovalReady(db, {
         accountId: String(job.account_id),
-        printJobId: String(job.id),
-        actorUserId: null,
-        reason: 'Auto-queued after verified Razorpay HMAC signature confirmation.',
+        jobId: String(job.id),
+        jobCode: String(job.job_code),
+        customerName: String(job.customer_name || 'Customer'),
+        packageLabel: String(job.package_name || job.service_name || job.job_type),
+        copies: Number(job.copies || 1),
+        paymentStatus: 'paid',
+        estimatedAmountInr: Number(job.estimated_amount_inr || 0),
       });
     }
 
-    return NextResponse.json({ verified: true, paymentStatus: 'paid' });
+    return NextResponse.json({
+      verified: true,
+      paymentStatus: 'paid',
+      workflowStage: 'approval_pending',
+    });
   }
 
   // 3) Admin Manual Verification / Cash Approval / Hold / Reject

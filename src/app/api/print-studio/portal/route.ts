@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import QRCode from 'qrcode';
 import { getCurrentAccount, requireRole, toErrorResponse } from '@/lib/auth/account';
+import { DEFAULT_PASSPORT_PRESETS } from '@/lib/print-studio/constants';
 import {
   encryptSecretIfProvided,
   getOrCreatePortalSettings,
@@ -10,7 +11,19 @@ import {
 export async function GET(request: Request) {
   try {
     const { supabase, accountId } = await getCurrentAccount();
-    const portal = await getOrCreatePortalSettings(supabase, accountId);
+    const [portal, psRes] = await Promise.all([
+      getOrCreatePortalSettings(supabase, accountId),
+      supabase
+        .from('print_settings')
+        .select('passport_presets')
+        .eq('account_id', accountId)
+        .is('print_job_id', null)
+        .maybeSingle(),
+    ]);
+    const passportPresets =
+      Array.isArray(psRes.data?.passport_presets) && psRes.data.passport_presets.length > 0
+        ? psRes.data.passport_presets
+        : DEFAULT_PASSPORT_PRESETS;
 
     const origin =
       request.headers.get('origin') ||
@@ -28,6 +41,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       portal,
+      passportPresets,
       portalUrl,
       qrSvg,
       qrPngDataUrl,
@@ -135,6 +149,27 @@ export async function PATCH(request: Request) {
     }
     if (Array.isArray(body.document_layout_presets)) {
       patch.document_layout_presets = body.document_layout_presets;
+    }
+    if (Array.isArray(body.passport_packages)) {
+      patch.passport_packages = body.passport_packages;
+    }
+    if (typeof body.default_passport_preset_id === 'string' && body.default_passport_preset_id.trim()) {
+      patch.default_passport_preset_id = body.default_passport_preset_id.trim();
+    }
+    if (body.service_printer_config && typeof body.service_printer_config === 'object') {
+      patch.service_printer_config = body.service_printer_config;
+    }
+    if (body.a4_sheet_settings && typeof body.a4_sheet_settings === 'object') {
+      patch.a4_sheet_settings = body.a4_sheet_settings;
+    }
+    if (body.sheet_4x6_settings && typeof body.sheet_4x6_settings === 'object') {
+      patch.sheet_4x6_settings = body.sheet_4x6_settings;
+    }
+    if (body.batch_printing_rules && typeof body.batch_printing_rules === 'object') {
+      patch.batch_printing_rules = body.batch_printing_rules;
+    }
+    if (body.approval_notification_settings && typeof body.approval_notification_settings === 'object') {
+      patch.approval_notification_settings = body.approval_notification_settings;
     }
 
     const encSecret = encryptSecretIfProvided(body.payment_gateway_secret);

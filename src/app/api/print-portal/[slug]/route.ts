@@ -4,26 +4,36 @@ import QRCode from 'qrcode';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit';
 import {
+  DEFAULT_PASSPORT_PRESETS,
   DEFAULT_PRINT_SETTINGS,
   generateJobCode,
 } from '@/lib/print-studio/constants';
 import {
   calculateCatalogOrderPrice,
   DEFAULT_PORTAL_PRICING,
+  notifyAdminsPrintApprovalReady,
+  resolveApprovalNotificationSettings,
   resolveDocumentLayouts,
+  resolvePassportPackages,
+  resolvePrinterForPrintJob,
   resolveServiceCatalog,
-} from '@/lib/print-studio/portal-pricing';
+} from '@/lib/print-studio/portal-service';
 import {
   createSignedPrintUrl,
   uploadPrivatePrintFile,
 } from '@/lib/print-studio/storage-helper';
 import {
+  autoPreparePassportPhoto,
   composeFrontBackDocumentPdf,
   inspectPrintBuffer,
 } from '@/lib/print-studio/image-pdf-processor';
 import { logPrintJobEvent } from '@/lib/print-studio/whatsapp-intake';
 import { decrypt } from '@/lib/whatsapp/encryption';
-import type { PrintDocumentLayoutPreset } from '@/types';
+import type {
+  PrintDocumentLayoutPreset,
+  PrintPassportPackage,
+  PrintPassportPreset,
+} from '@/types';
 
 type Params = { params: Promise<{ slug: string }> };
 
@@ -52,7 +62,7 @@ export async function GET(request: Request, { params }: Params) {
   const { data: portal } = await db
     .from('print_portal_settings')
     .select(
-      'account_id, portal_slug, portal_enabled, portal_title, portal_welcome_text, max_file_size_mb, allowed_formats, online_payment_enabled, cash_payment_enabled, payment_qr_enabled, payment_instructions, payment_qr_storage_path, upi_id, upi_payee_name, payment_gateway_provider, payment_gateway_key_id, pricing_rules, service_catalog, document_layout_presets',
+      'account_id, portal_slug, portal_enabled, portal_title, portal_welcome_text, max_file_size_mb, allowed_formats, online_payment_enabled, cash_payment_enabled, payment_qr_enabled, payment_instructions, payment_qr_storage_path, upi_id, upi_payee_name, payment_gateway_provider, payment_gateway_key_id, pricing_rules, service_catalog, document_layout_presets, passport_packages, default_passport_preset_id',
     )
     .eq('portal_slug', slug)
     .maybeSingle();
@@ -66,7 +76,7 @@ export async function GET(request: Request, { params }: Params) {
     const { data: job } = await db
       .from('print_jobs')
       .select(
-        'id, job_code, customer_name, job_type, service_id, service_name, document_layout, front_back_required, pricing_snapshot, status, workflow_stage, payment_mode, payment_status, estimated_amount_inr, paid_amount_inr, copies, quality_status, quality_issues, failure_reason, created_at, updated_at',
+        'id, job_code, customer_name, job_type, service_id, service_name, package_id, package_name, passport_preset_id, document_layout, front_back_required, pricing_snapshot, status, workflow_stage, payment_mode, payment_status, estimated_amount_inr, paid_amount_inr, copies, quality_status, quality_issues, failure_reason, created_at, updated_at',
       )
       .eq('account_id', portal.account_id)
       .eq('customer_status_token', statusToken)
@@ -105,7 +115,23 @@ export async function GET(request: Request, { params }: Params) {
   const layouts = resolveDocumentLayouts(
     Array.isArray(portal.document_layout_presets) ? portal.document_layout_presets : [],
   );
+  const passportPackages = resolvePassportPackages(
+    Array.isArray(portal.passport_packages) ? portal.passport_packages : [],
+  ).filter((p) => p.enabled);
 
+  const { data: acctPrintSettings } = await db
+    .from('print_settings')
+    .select('passport_presets')
+    .eq('account_id', portal.account_id)
+    .is('print_job_id', null)
+    .maybeSingle();
+  const passportPresets: PrintPassportPreset[] =
+    Array.isArray(acctPrintSettings?.passport_presets) &&
+    acctPrintSettings.passport_presets.length > 0
+      ? acctPrintSettings.passport_presets
+      : DEFAULT_PASSPORT_PRESETS;
+
+  // Note: NEVER return shop printer names, printer devices, or tray settings to public customers
   return NextResponse.json({
     enabled: true,
     slug: portal.portal_slug,
@@ -128,6 +154,9 @@ export async function GET(request: Request, { params }: Params) {
     pricing: { ...DEFAULT_PORTAL_PRICING, ...(portal.pricing_rules ?? {}) },
     serviceCatalog: catalog,
     documentLayoutPresets: layouts,
+    passportPackages,
+    passportPresets,
+    defaultPassportPresetId: portal.default_passport_preset_id || passportPresets[0]?.id || 'indian_passport_35x45',
   });
 }
 
@@ -204,6 +233,20 @@ export async function POST(request: Request, { params }: Params) {
         amount_inr: job.estimated_amount_inr,
         notes: 'Customer selected Cash at Shop — awaiting admin cash collection & approval.',
       });
+
+      const notifSettings = resolveApprovalNotificationSettings(portal.approval_notification_settings);
+      if (notifSettings.notifyOnCashOrder) {
+        await notifyAdminsPrintApprovalReady(db, {
+          accountId: String(portal.account_id),
+          jobId: String(job.id),
+          jobCode: String(job.job_code),
+          customerName: String(job.customer_name || 'Customer'),
+          packageLabel: String(job.package_name || job.service_name || job.job_type),
+          copies: Number(job.copies || 1),
+          paymentStatus: 'cash_pending',
+          estimatedAmountInr: Number(job.estimated_amount_inr || 0),
+        });
+      }
 
       return NextResponse.json({
         ok: true,
@@ -420,20 +463,63 @@ export async function POST(request: Request, { params }: Params) {
     );
   }
 
+  const { data: acctSettings } = await db
+    .from('print_settings')
+    .select('retention_days, passport_presets')
+    .eq('account_id', portal.account_id)
+    .is('print_job_id', null)
+    .maybeSingle();
+
+  const passportPackages = resolvePassportPackages(
+    Array.isArray(portal.passport_packages) ? portal.passport_packages : [],
+  ).filter((p) => p.enabled);
+  const passportPresets: PrintPassportPreset[] =
+    Array.isArray(acctSettings?.passport_presets) && acctSettings.passport_presets.length > 0
+      ? acctSettings.passport_presets
+      : DEFAULT_PASSPORT_PRESETS;
+
+  const packageId = String(form.get('packageId') ?? '').trim();
+  const matchedPackage: PrintPassportPackage | null =
+    passportPackages.find((p) => p.id === packageId) ?? null;
+
   const rawService = String(form.get('serviceType') ?? 'document');
   const serviceType: 'document' | 'passport_photo' | 'photo' =
-    matchedService?.category === 'passport_photo' || rawService === 'passport_photo'
+    matchedPackage || matchedService?.category === 'passport_photo' || rawService === 'passport_photo'
       ? 'passport_photo'
       : matchedService?.category === 'photo_printing' || rawService === 'photo'
         ? 'photo'
         : 'document';
 
-  const paperSize = String(
-    form.get('paperSize') ??
-      matchedLayout?.paperSize ??
-      matchedService?.paperSize ??
-      (serviceType === 'passport_photo' ? '4x6' : 'A4'),
+  const presetId = String(
+    form.get('passportPresetId') ?? portal.default_passport_preset_id ?? passportPresets[0]?.id ?? 'indian_passport_35x45',
   );
+  const matchedPreset: PrintPassportPreset =
+    passportPresets.find((p) => p.id === presetId) ?? passportPresets[0] ?? DEFAULT_PASSPORT_PRESETS[0];
+
+  if (serviceType === 'passport_photo' && !frontAsset.mimeType.startsWith('image/')) {
+    return NextResponse.json(
+      { error: 'Please upload a portrait JPG, PNG, or WebP photo for Passport Photo processing.' },
+      { status: 400 },
+    );
+  }
+
+  // Server resolves Shop-configured paper/printer defaults (never controlled by customer)
+  const adminPrinterProfile = await resolvePrinterForPrintJob(
+    db,
+    String(portal.account_id),
+    serviceType,
+  );
+
+  const paperSize =
+    serviceType === 'passport_photo'
+      ? matchedPackage?.paperSize || adminPrinterProfile.paperSize || '4x6'
+      : String(
+          form.get('paperSize') ??
+            matchedLayout?.paperSize ??
+            matchedService?.paperSize ??
+            adminPrinterProfile.paperSize ??
+            'A4',
+        );
   const duplexMode = String(form.get('duplexMode') ?? 'single') === 'double' ? 'double' : 'single';
   const colorModeRaw = String(
     form.get('colorMode') ?? matchedLayout?.colorMode ?? matchedService?.colorMode ?? 'bw',
@@ -442,16 +528,19 @@ export async function POST(request: Request, { params }: Params) {
   const enforcedColorMode: 'color' | 'grayscale' | 'bw' =
     matchedService?.category === 'document_xerox'
       ? 'bw'
-      : colorModeRaw === 'bw'
-        ? 'bw'
-        : colorModeRaw === 'grayscale'
-          ? 'grayscale'
-          : 'color';
+      : serviceType === 'passport_photo' || serviceType === 'photo'
+        ? 'color'
+        : colorModeRaw === 'bw'
+          ? 'bw'
+          : colorModeRaw === 'grayscale'
+            ? 'grayscale'
+            : 'color';
 
   const requestedCopies = Math.max(1, Math.min(200, Number(form.get('copies') ?? 1)));
 
   const priceCalc = calculateCatalogOrderPrice({
     service: matchedService,
+    passportPackage: matchedPackage,
     serviceType,
     pageCount: frontBackRequired ? 1 : frontAsset.inspection.pageCount,
     copies: requestedCopies,
@@ -461,24 +550,33 @@ export async function POST(request: Request, { params }: Params) {
     pricing: portal.pricing_rules ?? {},
   });
 
-  const allQualityIssues = [
-    ...frontAsset.inspection.qualityIssues,
-    ...(backAsset?.inspection.qualityIssues ?? []),
-  ];
+  // Auto-process Passport Photo (identity-preserving AI crop + lighting/exposure + print-ready sheet preview)
+  let autoPassport: Awaited<ReturnType<typeof autoPreparePassportPhoto>> | null = null;
+  if (serviceType === 'passport_photo') {
+    autoPassport = await autoPreparePassportPhoto({
+      sourceBuffer: frontAsset.buffer,
+      preset: matchedPreset,
+      copies: priceCalc.copies,
+      sheetPaperSize: paperSize === 'A4' ? 'A4' : '4x6',
+    });
+  }
+
+  const allQualityIssues = Array.from(
+    new Set([
+      ...frontAsset.inspection.qualityIssues,
+      ...(backAsset?.inspection.qualityIssues ?? []),
+      ...(autoPassport?.qualityIssues ?? []),
+    ]),
+  );
   const combinedQualityStatus =
     frontAsset.inspection.qualityStatus === 'poor_rejected' ||
-    backAsset?.inspection.qualityStatus === 'poor_rejected'
+    backAsset?.inspection.qualityStatus === 'poor_rejected' ||
+    autoPassport?.qualityStatus === 'poor_rejected'
       ? 'poor_rejected'
       : allQualityIssues.length > 0
         ? 'needs_review'
         : 'good';
 
-  const { data: acctSettings } = await db
-    .from('print_settings')
-    .select('retention_days')
-    .eq('account_id', portal.account_id)
-    .is('print_job_id', null)
-    .maybeSingle();
   const retentionDays = Number(
     acctSettings?.retention_days ?? DEFAULT_PRINT_SETTINGS.retention_days,
   );
@@ -508,17 +606,26 @@ export async function POST(request: Request, { params }: Params) {
       job_code: jobCode,
       customer_name: customerName,
       customer_phone: customerPhone,
-      original_message_text: matchedService
-        ? `${matchedService.name} — ${frontAsset.name}${backAsset ? ` + ${backAsset.name}` : ''}`
-        : `Customer QR Portal Upload: ${frontAsset.name} (${serviceType})`,
+      original_message_text: matchedPackage
+        ? `Passport Photo: ${matchedPackage.name} (${matchedPackage.copies} copies, ${matchedPreset.name})`
+        : matchedService
+          ? `${matchedService.name} — ${frontAsset.name}${backAsset ? ` + ${backAsset.name}` : ''}`
+          : `Customer QR Portal Upload: ${frontAsset.name} (${serviceType})`,
       job_type: serviceType,
-      service_id: matchedService?.id ?? null,
-      service_name: matchedService?.name ?? serviceType,
-      document_layout: effectiveLayout?.id ?? 'single_page',
+      service_id: matchedService?.id ?? (serviceType === 'passport_photo' ? 'passport_photo_sheet' : null),
+      service_name: matchedService?.name ?? (serviceType === 'passport_photo' ? 'Passport Photo' : serviceType),
+      package_id: matchedPackage?.id ?? null,
+      package_name: matchedPackage ? `${matchedPackage.name} (${matchedPackage.copies} copies)` : '',
+      passport_preset_id: serviceType === 'passport_photo' ? matchedPreset.id : null,
+      document_layout: effectiveLayout?.id ?? (serviceType === 'passport_photo' ? 'passport_sheet' : 'single_page'),
       front_back_required: frontBackRequired,
+      selected_device_id: adminPrinterProfile.deviceId,
+      selected_printer_name: adminPrinterProfile.printerName,
       pricing_snapshot: {
         serviceId: matchedService?.id ?? null,
         serviceName: matchedService?.name ?? serviceType,
+        packageId: matchedPackage?.id ?? null,
+        packageName: matchedPackage?.name ?? null,
         unitPriceInr: priceCalc.unitPriceInr,
         pageCount: priceCalc.pageCount,
         copies: priceCalc.copies,
@@ -546,9 +653,13 @@ export async function POST(request: Request, { params }: Params) {
       quality_issues: allQualityIssues,
       print_options: {
         serviceId: matchedService?.id ?? null,
+        packageId: matchedPackage?.id ?? null,
+        passportPresetId: serviceType === 'passport_photo' ? matchedPreset.id : null,
         serviceType,
         documentLayout: effectiveLayout?.id ?? 'single_page',
         paper_size: paperSize,
+        paper_type: adminPrinterProfile.paperType,
+        print_quality: adminPrinterProfile.printQuality,
         color_mode: priceCalc.colorMode,
         duplex_mode: priceCalc.duplexMode,
         copies: priceCalc.copies,
@@ -693,13 +804,96 @@ export async function POST(request: Request, { params }: Params) {
     ]);
   }
 
-  // Save per-job print settings respecting customer choice (locked B&W for Xerox)
+  // Save AI-Prepared Passport Single Crop (for Batch Builder) + Multi-Copy Print-Ready Sheet
+  let singlePassportPreviewUrl: string | null = null;
+  if (autoPassport && serviceType === 'passport_photo') {
+    const [singleCropStored, sheetPdfStored, sheetJpgStored] = await Promise.all([
+      uploadPrivatePrintFile(db, {
+        accountId: String(portal.account_id),
+        jobId: String(createdJob.id),
+        subRole: 'passports',
+        fileName: `${jobCode}-single-${matchedPreset.id}.jpg`,
+        mimeType: 'image/jpeg',
+        buffer: autoPassport.singlePhotoJpg,
+      }),
+      uploadPrivatePrintFile(db, {
+        accountId: String(portal.account_id),
+        jobId: String(createdJob.id),
+        subRole: 'print_ready',
+        fileName: `${jobCode}-passport-sheet-${priceCalc.copies}copies.pdf`,
+        mimeType: 'application/pdf',
+        buffer: autoPassport.sheetPdf,
+      }),
+      uploadPrivatePrintFile(db, {
+        accountId: String(portal.account_id),
+        jobId: String(createdJob.id),
+        subRole: 'versions',
+        fileName: `${jobCode}-passport-sheet-preview.jpg`,
+        mimeType: 'image/jpeg',
+        buffer: autoPassport.sheetPreviewJpg,
+      }),
+    ]);
+
+    await db.from('print_job_files').insert([
+      {
+        account_id: portal.account_id,
+        print_job_id: createdJob.id,
+        file_role: 'working',
+        side: 'single',
+        file_name: `${jobCode}-single-${matchedPreset.id}.jpg`,
+        mime_type: 'image/jpeg',
+        file_size: autoPassport.singlePhotoJpg.length,
+        storage_path: singleCropStored.path,
+        sha256: singleCropStored.sha256,
+        page_count: 1,
+        detected_kind: 'photo',
+        metadata: {
+          presetId: matchedPreset.id,
+          presetName: matchedPreset.name,
+          widthMm: matchedPreset.width_mm,
+          heightMm: matchedPreset.height_mm,
+          singlePassportCrop: true,
+        },
+      },
+      {
+        account_id: portal.account_id,
+        print_job_id: createdJob.id,
+        file_role: 'final_print_ready',
+        side: 'combined',
+        file_name: `${jobCode}-passport-sheet-${priceCalc.copies}copies.pdf`,
+        mime_type: 'application/pdf',
+        file_size: autoPassport.sheetPdf.length,
+        storage_path: sheetPdfStored.path,
+        sha256: sheetPdfStored.sha256,
+        page_count: 1,
+        detected_kind: 'pdf',
+        metadata: {
+          presetId: matchedPreset.id,
+          copies: priceCalc.copies,
+        },
+      },
+    ]);
+
+    [singlePassportPreviewUrl, arrangedPreviewUrl] = await Promise.all([
+      createSignedPrintUrl(db, singleCropStored.path, 600),
+      createSignedPrintUrl(db, sheetJpgStored.path, 600),
+    ]);
+  }
+
+  // Save per-job print settings respecting Admin service profile (locked B&W for Xerox)
   await db.from('print_settings').upsert(
     {
       account_id: portal.account_id,
       print_job_id: createdJob.id,
+      printer_device_id: adminPrinterProfile.deviceId,
+      printer_name: adminPrinterProfile.printerName,
       paper_size: paperSize,
-      orientation: effectiveLayout?.orientation ?? 'portrait',
+      paper_type: adminPrinterProfile.paperType,
+      print_quality: adminPrinterProfile.printQuality,
+      orientation:
+        serviceType === 'passport_photo' && paperSize === '4x6'
+          ? 'landscape'
+          : effectiveLayout?.orientation ?? 'portrait',
       color_mode: priceCalc.colorMode,
       duplex_mode: priceCalc.duplexMode === 'double' ? 'long_edge' : 'single',
       copies: priceCalc.copies,
@@ -739,7 +933,9 @@ export async function POST(request: Request, { params }: Params) {
         jobCode,
         statusToken,
         serviceName: matchedService?.name ?? serviceType,
-        documentLayout: effectiveLayout?.id ?? 'single_page',
+        packageName: matchedPackage ? `${matchedPackage.name} (${matchedPackage.copies} copies)` : null,
+        passportPresetName: serviceType === 'passport_photo' ? matchedPreset.name : null,
+        documentLayout: effectiveLayout?.id ?? (serviceType === 'passport_photo' ? 'passport_sheet' : 'single_page'),
         frontBackRequired,
         estimatedAmountInr: priceCalc.totalInr,
         breakdownLabel: priceCalc.breakdownLabel,
@@ -750,7 +946,8 @@ export async function POST(request: Request, { params }: Params) {
         duplexMode: priceCalc.duplexMode,
         qualityStatus: combinedQualityStatus,
         qualityIssues: allQualityIssues,
-        previewUrl: arrangedPreviewUrl || frontPreviewUrl,
+        previewUrl: arrangedPreviewUrl || singlePassportPreviewUrl || frontPreviewUrl,
+        singlePassportPreviewUrl,
         frontPreviewUrl,
         backPreviewUrl,
         arrangedPreviewUrl,

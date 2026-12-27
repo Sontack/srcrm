@@ -4,18 +4,30 @@ import type { PrintPortalSettingsRecord } from '@/types';
 import { encrypt, decrypt } from '@/lib/whatsapp/encryption';
 import { PRINT_STORAGE_BUCKET } from './constants';
 import {
+  calculateCatalogOrderPrice,
   calculatePrintOrderEstimate,
   DEFAULT_PORTAL_PRICING,
+  resolveApprovalNotificationSettings,
+  resolveBatchRules,
   resolveDocumentLayouts,
+  resolvePassportPackages,
   resolveServiceCatalog,
+  resolveServicePrinterConfig,
+  resolveSheetLayoutSettings,
 } from './portal-pricing';
 import { createSignedPrintUrl } from './storage-helper';
 
 export {
+  calculateCatalogOrderPrice,
   calculatePrintOrderEstimate,
   DEFAULT_PORTAL_PRICING,
+  resolveApprovalNotificationSettings,
+  resolveBatchRules,
   resolveDocumentLayouts,
+  resolvePassportPackages,
   resolveServiceCatalog,
+  resolveServicePrinterConfig,
+  resolveSheetLayoutSettings,
 };
 
 export function generatePortalSlug(accountId: string): string {
@@ -74,11 +86,23 @@ export async function getOrCreatePortalSettings(
       document_layout_presets: resolveDocumentLayouts(
         Array.isArray(rec.document_layout_presets) ? rec.document_layout_presets : [],
       ),
+      passport_packages: resolvePassportPackages(
+        Array.isArray(rec.passport_packages) ? rec.passport_packages : [],
+      ),
+      default_passport_preset_id: rec.default_passport_preset_id || 'indian_passport_35x45',
+      service_printer_config: resolveServicePrinterConfig(rec.service_printer_config),
+      a4_sheet_settings: resolveSheetLayoutSettings(rec.a4_sheet_settings, rec.sheet_4x6_settings).a4,
+      sheet_4x6_settings: resolveSheetLayoutSettings(rec.a4_sheet_settings, rec.sheet_4x6_settings).s4x6,
+      batch_printing_rules: resolveBatchRules(rec.batch_printing_rules),
+      approval_notification_settings: resolveApprovalNotificationSettings(
+        rec.approval_notification_settings,
+      ),
       notify_customer_whatsapp: rec.notify_customer_whatsapp !== false,
     };
   }
 
   const slug = generatePortalSlug(accountId);
+  const { a4, s4x6 } = resolveSheetLayoutSettings(null, null);
   const { data: created, error } = await db
     .from('print_portal_settings')
     .insert({
@@ -87,6 +111,13 @@ export async function getOrCreatePortalSettings(
       pricing_rules: DEFAULT_PORTAL_PRICING,
       service_catalog: resolveServiceCatalog([], DEFAULT_PORTAL_PRICING),
       document_layout_presets: resolveDocumentLayouts([]),
+      passport_packages: resolvePassportPackages([]),
+      default_passport_preset_id: 'indian_passport_35x45',
+      service_printer_config: resolveServicePrinterConfig(null),
+      a4_sheet_settings: a4,
+      sheet_4x6_settings: s4x6,
+      batch_printing_rules: resolveBatchRules(null),
+      approval_notification_settings: resolveApprovalNotificationSettings(null),
     })
     .select('*')
     .single();
@@ -102,6 +133,14 @@ export async function getOrCreatePortalSettings(
       created.pricing_rules,
     ),
     document_layout_presets: resolveDocumentLayouts(created.document_layout_presets),
+    passport_packages: resolvePassportPackages(created.passport_packages),
+    service_printer_config: resolveServicePrinterConfig(created.service_printer_config),
+    a4_sheet_settings: a4,
+    sheet_4x6_settings: s4x6,
+    batch_printing_rules: resolveBatchRules(created.batch_printing_rules),
+    approval_notification_settings: resolveApprovalNotificationSettings(
+      created.approval_notification_settings,
+    ),
     has_gateway_secret: false,
     has_webhook_secret: false,
     payment_qr_signed_url: null,
@@ -167,8 +206,110 @@ export function verifyRazorpayWebhookSignature(args: {
 }
 
 /**
- * Safe automatic dispatch after VERIFIED online payment or Admin approval.
- * Enforces unique idempotency key so duplicate webhook/approve calls never double print.
+ * Resolves the Admin-configured target printer & paper settings for a given service/job type
+ * so Passport Photos, Document Xerox, and Colour Photo Printing remain completely separate.
+ */
+export async function resolvePrinterForPrintJob(
+  db: SupabaseClient,
+  accountId: string,
+  jobType: string,
+) {
+  const [{ data: portal }, { data: defaultSettings }, { data: onlineDevice }] = await Promise.all([
+    db
+      .from('print_portal_settings')
+      .select('service_printer_config')
+      .eq('account_id', accountId)
+      .maybeSingle(),
+    db
+      .from('print_settings')
+      .select('*')
+      .eq('account_id', accountId)
+      .is('print_job_id', null)
+      .maybeSingle(),
+    db
+      .from('print_devices')
+      .select('*')
+      .eq('account_id', accountId)
+      .eq('is_enabled', true)
+      .order('last_heartbeat_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  const serviceConfig = resolveServicePrinterConfig(portal?.service_printer_config);
+  const profile =
+    jobType === 'passport_photo'
+      ? serviceConfig.passport_photo
+      : jobType === 'photo'
+        ? serviceConfig.color_photo
+        : serviceConfig.document_xerox;
+
+  const deviceId =
+    profile.deviceId ||
+    defaultSettings?.printer_device_id ||
+    onlineDevice?.id ||
+    null;
+
+  const printerName =
+    profile.printerName ||
+    defaultSettings?.printer_name ||
+    onlineDevice?.default_printer_name ||
+    'Default Shop Printer';
+
+  return {
+    deviceId,
+    printerName,
+    paperSize: profile.paperSize || defaultSettings?.paper_size || 'A4',
+    paperType: profile.paperType || defaultSettings?.paper_type || 'plain',
+    printQuality: profile.printQuality || defaultSettings?.print_quality || 'high',
+    colorMode:
+      jobType === 'document' ? 'bw' : profile.colorMode || defaultSettings?.color_mode || 'color',
+  };
+}
+
+/**
+ * Sends a CRM approval notification to Owners/Admins when a paid customer order
+ * is prepared and ready for one-click APPROVE & PRINT.
+ */
+export async function notifyAdminsPrintApprovalReady(
+  db: SupabaseClient,
+  args: {
+    accountId: string;
+    jobId: string;
+    jobCode: string;
+    customerName: string;
+    packageLabel: string;
+    copies: number;
+    paymentStatus: string;
+    estimatedAmountInr: number;
+  },
+): Promise<void> {
+  try {
+    const { data: admins } = await db
+      .from('profiles')
+      .select('user_id')
+      .eq('account_id', args.accountId)
+      .in('role', ['owner', 'admin']);
+
+    if (!admins?.length) return;
+
+    const rows = admins.map((a) => ({
+      account_id: args.accountId,
+      user_id: String(a.user_id),
+      type: 'print_approval_pending',
+      title: `Print Approval Needed: ${args.jobCode} (${args.customerName})`,
+      body: `${args.packageLabel} • ${args.copies} cop${args.copies === 1 ? 'y' : 'ies'} • ₹${args.estimatedAmountInr.toFixed(2)} • Payment: ${args.paymentStatus.replace(/_/g, ' ')}. Review preview & click Approve & Print.`,
+    }));
+
+    await db.from('notifications').insert(rows);
+  } catch {
+    // Non-fatal notification failure
+  }
+}
+
+/**
+ * Safe dispatch ONLY when called by explicit Admin approval (`actorUserId` required).
+ * Enforces unique idempotency so duplicate webhook/approve calls never double print.
  */
 export async function triggerAutoPrintIfEligible(
   db: SupabaseClient,
@@ -179,6 +320,11 @@ export async function triggerAutoPrintIfEligible(
     reason: string;
   },
 ): Promise<{ queued: boolean; status: string }> {
+  if (!args.actorUserId) {
+    // Enforce core rule: Never print before explicit Admin approval, even if payment succeeded.
+    return { queued: false, status: 'awaiting_admin_approval' };
+  }
+
   const { data: job } = await db
     .from('print_jobs')
     .select('*')
@@ -210,33 +356,14 @@ export async function triggerAutoPrintIfEligible(
 
   if (!printFile?.storage_path) return { queued: false, status: 'missing_file' };
 
-  const { data: defaultSettings } = await db
-    .from('print_settings')
-    .select('*')
-    .eq('account_id', args.accountId)
-    .is('print_job_id', null)
-    .maybeSingle();
+  const resolvedPrinter = await resolvePrinterForPrintJob(
+    db,
+    args.accountId,
+    String(job.job_type ?? 'document'),
+  );
 
-  const { data: onlineDevice } = await db
-    .from('print_devices')
-    .select('*')
-    .eq('account_id', args.accountId)
-    .eq('is_enabled', true)
-    .order('last_heartbeat_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  const targetDeviceId =
-    job.selected_device_id ||
-    defaultSettings?.printer_device_id ||
-    onlineDevice?.id ||
-    null;
-
-  const targetPrinterName =
-    job.selected_printer_name ||
-    defaultSettings?.printer_name ||
-    onlineDevice?.default_printer_name ||
-    'Default Shop Printer';
+  const targetDeviceId = job.selected_device_id || resolvedPrinter.deviceId;
+  const targetPrinterName = job.selected_printer_name || resolvedPrinter.printerName;
 
   const nowIso = new Date().toISOString();
   const { error: qErr } = await db.from('print_queue').insert({
@@ -245,13 +372,17 @@ export async function triggerAutoPrintIfEligible(
     print_device_id: targetDeviceId,
     target_printer_name: targetPrinterName,
     status: 'queued',
-    idempotency_key: `verified:${args.printJobId}`,
+    idempotency_key: `verified:${args.printJobId}:${Date.now()}`,
     copies: Math.max(1, Number(job.copies ?? 1)),
-    settings_snapshot: job.print_options && Object.keys(job.print_options).length > 0
-      ? job.print_options
-      : defaultSettings ?? {},
+    settings_snapshot: {
+      ...(job.print_options ?? {}),
+      paper_size: resolvedPrinter.paperSize,
+      paper_type: resolvedPrinter.paperType,
+      print_quality: resolvedPrinter.printQuality,
+      color_mode: resolvedPrinter.colorMode,
+    },
     file_storage_path: String(printFile.storage_path),
-    approved_by: args.actorUserId ?? null,
+    approved_by: args.actorUserId,
   });
 
   if (qErr) {

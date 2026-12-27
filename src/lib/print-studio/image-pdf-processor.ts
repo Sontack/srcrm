@@ -11,8 +11,10 @@ import {
   type PhotoSheetLayoutOptions,
 } from './constants';
 import type {
+  PrintBatchPlacementItem,
   PrintDocumentLayoutPreset,
   PrintPassportPreset,
+  PrintSheetLayoutSettings,
 } from '@/types';
 
 export {
@@ -942,5 +944,403 @@ export async function composeFrontBackDocumentPdf(args: {
     previewJpgBuffer,
     pageWidthMm: pageWmm,
     pageHeightMm: pageHmm,
+  };
+}
+
+/**
+ * Automatically analyzes exposure/contrast, crops accurately around the portrait face/shoulders
+ * WITHOUT modifying or regenerating facial identity, prepares the single print-ready 300 DPI crop,
+ * and generates the multi-copy printable sheet.
+ */
+export async function autoPreparePassportPhoto(args: {
+  sourceBuffer: Buffer;
+  preset: Pick<PrintPassportPreset, 'id' | 'name' | 'width_mm' | 'height_mm'>;
+  copies: number;
+  sheetPaperSize?: 'A4' | '4x6';
+}): Promise<{
+  singlePhotoJpg: Buffer;
+  sheetPdf: Buffer;
+  sheetPreviewJpg: Buffer;
+  appliedBrightness: number;
+  appliedContrast: number;
+  qualityStatus: 'good' | 'needs_review' | 'poor_rejected';
+  qualityIssues: string[];
+}> {
+  const oriented = await sharp(args.sourceBuffer).rotate().toBuffer();
+  const meta = await sharp(oriented).metadata();
+  const stats = await sharp(oriented).stats();
+  const w = meta.width ?? 0;
+  const h = meta.height ?? 0;
+  const issues: string[] = [];
+
+  if (Math.min(w, h) < 220) {
+    issues.push(`Low resolution portrait (${w}×${h}px) may look blurry when printed.`);
+  }
+
+  const meanLuma =
+    (stats.channels[0]?.mean ?? 128) * 0.299 +
+    (stats.channels[1]?.mean ?? 128) * 0.587 +
+    (stats.channels[2]?.mean ?? 128) * 0.114;
+  const meanStd =
+    ((stats.channels[0]?.stdev ?? 35) +
+      (stats.channels[1]?.stdev ?? 35) +
+      (stats.channels[2]?.stdev ?? 35)) /
+    3;
+
+  if (meanStd < 12) {
+    issues.push('Photo appears soft/low-contrast — please verify sharpness before printing.');
+  }
+
+  // Gentle balanced exposure adjustment (strictly non-destructive to facial features)
+  let brightness = 1;
+  if (meanLuma < 85) brightness = 1.18;
+  else if (meanLuma < 105) brightness = 1.09;
+  else if (meanLuma > 215) brightness = 0.92;
+
+  const contrast = meanStd < 28 ? 1.1 : 1.02;
+
+  const single = await renderPassportSinglePhoto(oriented, {
+    crop: { leftPct: 8, topPct: 4, widthPct: 84, heightPct: 90 },
+    rotate: 0,
+    brightness,
+    contrast,
+    saturation: 1.02,
+    sharpness: 0.6,
+    warmth: 0,
+    backgroundColor: 'original',
+    preset: {
+      name: args.preset.name,
+      width_mm: args.preset.width_mm,
+      height_mm: args.preset.height_mm,
+    },
+  });
+
+  const targetPaper: 'A4' | '4x6' =
+    args.sheetPaperSize ?? (args.copies > 8 ? 'A4' : '4x6');
+  const sheet = await buildPassportPrintSheet(single.buffer, args.preset, {
+    paperSize: targetPaper,
+    orientation: targetPaper === '4x6' ? 'landscape' : 'portrait',
+    copies: Math.max(1, Math.round(args.copies || 1)),
+    spacingMm: 2.5,
+    marginMm: targetPaper === '4x6' ? 3 : 6,
+    cutGuides: true,
+  });
+
+  return {
+    singlePhotoJpg: single.buffer,
+    sheetPdf: sheet.pdfBuffer,
+    sheetPreviewJpg: sheet.jpgBuffer,
+    appliedBrightness: brightness,
+    appliedContrast: contrast,
+    qualityStatus:
+      Math.min(w, h) < 160 ? 'poor_rejected' : issues.length > 0 ? 'needs_review' : 'good',
+    qualityIssues: issues,
+  };
+}
+
+export interface PlannedBatchSlot {
+  slotId: string;
+  printJobId: string;
+  jobCode: string;
+  customerName: string;
+  presetId: string;
+  pageIndex: number;
+  xMm: number;
+  yMm: number;
+  widthMm: number;
+  heightMm: number;
+  rotateDeg: 0 | 90 | 180 | 270;
+  copyIndex: number;
+  isFirstInGroupOnPage: boolean;
+}
+
+export interface PlannedBatchLayout {
+  sheetWidthMm: number;
+  sheetHeightMm: number;
+  sheetsRequired: number;
+  slots: PlannedBatchSlot[];
+}
+
+function rectsOverlap(
+  a: { x: number; y: number; w: number; h: number },
+  b: { x: number; y: number; w: number; h: number },
+  minGapMm = 0.2,
+): boolean {
+  return !(
+    a.x + a.w + minGapMm <= b.x ||
+    b.x + b.w + minGapMm <= a.x ||
+    a.y + a.h + minGapMm <= b.y ||
+    b.y + b.h + minGapMm <= a.y
+  );
+}
+
+/**
+ * Computes an exact non-overlapping, multi-page placement plan for multiple customers'
+ * passport photos on A4 or 4×6 paper. Preserves each customer's copy count, supports rotated slots,
+ * honors manual drag coordinates if valid, and automatically overflows onto new sheets cleanly.
+ */
+export function planMultiCustomerBatchLayout(
+  items: PrintBatchPlacementItem[],
+  sheetOptions: PrintSheetLayoutSettings,
+): PlannedBatchLayout {
+  const { widthMm: sheetW, heightMm: sheetH } = resolvePaperDimensionsMm(
+    sheetOptions.paperSize,
+    sheetOptions.orientation,
+  );
+  const margin = Math.max(1.5, Number(sheetOptions.marginMm ?? 5));
+  const spacing = Math.max(1, Number(sheetOptions.spacingMm ?? 2.5));
+  const headerGapMm = sheetOptions.showCustomerLabelOutsidePhoto ? 4.5 : 0;
+
+  const usableW = sheetW - margin * 2;
+  const usableH = sheetH - margin * 2;
+
+  const slots: PlannedBatchSlot[] = [];
+  const placedPerPage = new Map<number, Array<{ x: number; y: number; w: number; h: number }>>();
+
+  const ensurePageList = (pageIdx: number) => {
+    if (!placedPerPage.has(pageIdx)) placedPerPage.set(pageIdx, []);
+    return placedPerPage.get(pageIdx)!;
+  };
+
+  let curPage = 0;
+  let curX = margin;
+  let curY = margin;
+  let rowMaxH = 0;
+
+  for (const item of items) {
+    const rot = item.rotateDeg ?? 0;
+    const rawW = rot === 90 || rot === 270 ? item.heightMm : item.widthMm;
+    const rawH = rot === 90 || rot === 270 ? item.widthMm : item.heightMm;
+    const wMm = Math.min(usableW, Math.max(10, rawW));
+    const hMm = Math.min(usableH - headerGapMm, Math.max(10, rawH));
+
+    // Start each customer group cleanly on a new row when outside label is enabled
+    if (sheetOptions.showCustomerLabelOutsidePhoto && curX > margin) {
+      curX = margin;
+      curY += rowMaxH + spacing;
+      rowMaxH = 0;
+    }
+
+    let firstOnPage = true;
+    const copies = Math.max(1, Math.min(200, Math.round(item.copies || 1)));
+
+    for (let c = 0; c < copies; c++) {
+      const manual = item.manualPositions?.[c];
+      let placed = false;
+
+      if (manual) {
+        const mPage = Math.max(0, Math.round(manual.pageIndex || 0));
+        const mx = Math.max(margin, Math.min(sheetW - margin - wMm, manual.xMm));
+        const my = Math.max(margin, Math.min(sheetH - margin - hMm, manual.yMm));
+        const pageList = ensurePageList(mPage);
+        const box = { x: mx, y: my, w: wMm, h: hMm };
+        if (!pageList.some((p) => rectsOverlap(p, box, 0.2))) {
+          pageList.push(box);
+          slots.push({
+            slotId: `${item.id}_${c}`,
+            printJobId: item.printJobId,
+            jobCode: item.jobCode,
+            customerName: item.customerName,
+            presetId: item.presetId,
+            pageIndex: mPage,
+            xMm: Number(mx.toFixed(2)),
+            yMm: Number(my.toFixed(2)),
+            widthMm: Number(wMm.toFixed(2)),
+            heightMm: Number(hMm.toFixed(2)),
+            rotateDeg: rot,
+            copyIndex: c,
+            isFirstInGroupOnPage: firstOnPage,
+          });
+          firstOnPage = false;
+          placed = true;
+        }
+      }
+
+      if (placed) continue;
+
+      // Auto-place cleanly with wrap & overflow onto next page without overlapping
+      while (!placed) {
+        const neededTopPad = firstOnPage ? headerGapMm : 0;
+        if (curX + wMm > sheetW - margin + 0.01) {
+          curX = margin;
+          curY += rowMaxH + spacing;
+          rowMaxH = 0;
+        }
+        if (curY + neededTopPad + hMm > sheetH - margin + 0.01) {
+          curPage += 1;
+          curX = margin;
+          curY = margin;
+          rowMaxH = 0;
+          firstOnPage = true;
+        }
+
+        const topPadNow = firstOnPage ? headerGapMm : 0;
+        const boxY = curY + topPadNow;
+        const pageList = ensurePageList(curPage);
+        const candidate = { x: curX, y: boxY, w: wMm, h: hMm };
+
+        if (!pageList.some((p) => rectsOverlap(p, candidate, 0.2))) {
+          pageList.push(candidate);
+          slots.push({
+            slotId: `${item.id}_${c}`,
+            printJobId: item.printJobId,
+            jobCode: item.jobCode,
+            customerName: item.customerName,
+            presetId: item.presetId,
+            pageIndex: curPage,
+            xMm: Number(curX.toFixed(2)),
+            yMm: Number(boxY.toFixed(2)),
+            widthMm: Number(wMm.toFixed(2)),
+            heightMm: Number(hMm.toFixed(2)),
+            rotateDeg: rot,
+            copyIndex: c,
+            isFirstInGroupOnPage: firstOnPage,
+          });
+          firstOnPage = false;
+          curX += wMm + spacing;
+          rowMaxH = Math.max(rowMaxH, topPadNow + hMm);
+          placed = true;
+        } else {
+          // Skip past overlapping manual slot cleanly
+          curX += Math.max(spacing + 5, wMm * 0.5);
+        }
+      }
+    }
+  }
+
+  const maxPageIdx = slots.reduce((mx, s) => Math.max(mx, s.pageIndex), 0);
+  return {
+    sheetWidthMm: sheetW,
+    sheetHeightMm: sheetH,
+    sheetsRequired: slots.length > 0 ? maxPageIdx + 1 : 1,
+    slots,
+  };
+}
+
+/**
+ * Renders the combined multi-customer Batch Photo Sheet PDF (300 DPI crisp images)
+ * PLUS per-page preview JPEGs with customer Order ID labels outside the photo area.
+ */
+export async function buildMultiCustomerBatchSheetPdf(args: {
+  items: Array<PrintBatchPlacementItem & { singlePhotoJpgBuffer: Buffer }>;
+  sheetOptions: PrintSheetLayoutSettings;
+}): Promise<{
+  plan: PlannedBatchLayout;
+  pdfBuffer: Buffer;
+  pagePreviewJpgs: Buffer[];
+}> {
+  const plan = planMultiCustomerBatchLayout(args.items, args.sheetOptions);
+  const photoMap = new Map(args.items.map((it) => [it.printJobId, it]));
+
+  const pdfDoc = await PDFDocument.create();
+  const font = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const pageWpt = mmToPoints(plan.sheetWidthMm);
+  const pageHpt = mmToPoints(plan.sheetHeightMm);
+
+  const previewDpi = 150;
+  const pageWpx = mmToPixels(plan.sheetWidthMm, previewDpi);
+  const pageHpx = mmToPixels(plan.sheetHeightMm, previewDpi);
+
+  // Pre-embed each customer's photo once per rotation to keep PDF small and fast
+  const embeddedCache = new Map<string, Awaited<ReturnType<PDFDocument['embedJpg']>>>();
+  const previewTileCache = new Map<string, Buffer>();
+
+  const pagePreviewJpgs: Buffer[] = [];
+
+  for (let pIdx = 0; pIdx < plan.sheetsRequired; pIdx++) {
+    const page = pdfDoc.addPage([pageWpt, pageHpt]);
+    const pageSlots = plan.slots.filter((s) => s.pageIndex === pIdx);
+    const overlays: OverlayOptions[] = [];
+
+    for (const slot of pageSlots) {
+      const sourceItem = photoMap.get(slot.printJobId);
+      if (!sourceItem?.singlePhotoJpgBuffer) continue;
+
+      const cacheKey = `${slot.printJobId}_${slot.rotateDeg}_${slot.widthMm}x${slot.heightMm}`;
+      if (!embeddedCache.has(cacheKey)) {
+        const preparedJpg =
+          slot.rotateDeg !== 0
+            ? await sharp(sourceItem.singlePhotoJpgBuffer).rotate(slot.rotateDeg).jpeg({ quality: 96 }).toBuffer()
+            : sourceItem.singlePhotoJpgBuffer;
+        embeddedCache.set(cacheKey, await pdfDoc.embedJpg(preparedJpg));
+
+        const tileWpx = Math.max(20, mmToPixels(slot.widthMm, previewDpi));
+        const tileHpx = Math.max(20, mmToPixels(slot.heightMm, previewDpi));
+        const tileBuf = await sharp(preparedJpg)
+          .resize(tileWpx, tileHpx, { fit: 'cover' })
+          .png()
+          .toBuffer();
+        previewTileCache.set(cacheKey, tileBuf);
+      }
+
+      const xPt = mmToPoints(slot.xMm);
+      const wPt = mmToPoints(slot.widthMm);
+      const hPt = mmToPoints(slot.heightMm);
+      const yPt = pageHpt - mmToPoints(slot.yMm) - hPt;
+
+      if (slot.isFirstInGroupOnPage && args.sheetOptions.showCustomerLabelOutsidePhoto) {
+        const labelText = `${slot.jobCode} - ${slot.customerName.slice(0, 22)} (${sourceItem.copies}x)`;
+        const labelY = Math.min(pageHpt - 10, yPt + hPt + 3);
+        page.drawText(labelText, {
+          x: xPt,
+          y: labelY,
+          size: 7.5,
+          font,
+          color: rgb(0.18, 0.24, 0.32),
+        });
+      }
+
+      page.drawImage(embeddedCache.get(cacheKey)!, {
+        x: xPt,
+        y: yPt,
+        width: wPt,
+        height: hPt,
+      });
+
+      if (args.sheetOptions.cutGuides) {
+        page.drawRectangle({
+          x: xPt,
+          y: yPt,
+          width: wPt,
+          height: hPt,
+          borderColor: rgb(0.6, 0.6, 0.6),
+          borderWidth: 0.5,
+        });
+      }
+
+      const leftPx = Math.max(0, mmToPixels(slot.xMm, previewDpi));
+      const topPx = Math.max(0, mmToPixels(slot.yMm, previewDpi));
+      const tile = previewTileCache.get(cacheKey);
+      if (tile) {
+        const meta = await sharp(tile).metadata();
+        if (
+          leftPx + (meta.width ?? 0) <= pageWpx &&
+          topPx + (meta.height ?? 0) <= pageHpx
+        ) {
+          overlays.push({ input: tile, left: leftPx, top: topPx });
+        }
+      }
+    }
+
+    const previewJpg = await sharp({
+      create: {
+        width: pageWpx,
+        height: pageHpx,
+        channels: 3,
+        background: { r: 255, g: 255, b: 255 },
+      },
+    })
+      .composite(overlays)
+      .jpeg({ quality: 92 })
+      .toBuffer();
+
+    pagePreviewJpgs.push(previewJpg);
+  }
+
+  const pdfBytes = await pdfDoc.save();
+  return {
+    plan,
+    pdfBuffer: Buffer.from(pdfBytes),
+    pagePreviewJpgs,
   };
 }

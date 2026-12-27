@@ -30,6 +30,8 @@ import {
   ExternalLink,
   Eye,
   LayoutGrid,
+  Layers,
+  Bell,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { DEFAULT_PRINT_SETTINGS } from '@/lib/print-studio/constants';
@@ -44,6 +46,7 @@ import type {
 } from '@/types';
 import { DocumentEditorPanel } from '@/components/print-studio/document-editor-panel';
 import { PassportStudioPanel } from '@/components/print-studio/passport-studio-panel';
+import { BatchPhotoSheetPanel } from '@/components/print-studio/batch-photo-sheet-panel';
 import { PrintSettingsDevicesPanel } from '@/components/print-studio/print-settings-devices-panel';
 import { AiAgentsConfigPanel } from '@/components/print-studio/ai-agents-config-panel';
 import { Button } from '@/components/ui/button';
@@ -65,6 +68,7 @@ type StudioSection =
   | 'incoming'
   | 'document_editor'
   | 'passport_studio'
+  | 'batch_builder'
   | 'queue'
   | 'completed'
   | 'failed'
@@ -81,12 +85,13 @@ const STUDIO_NAV: Array<{
   { id: 'incoming', label: '2. Incoming Print Requests', icon: Inbox },
   { id: 'document_editor', label: '3. Document Editor', icon: FileEdit },
   { id: 'passport_studio', label: '4. Passport Photo Studio', icon: Camera },
-  { id: 'queue', label: '5. Print Queue', icon: ListOrdered },
-  { id: 'completed', label: '6. Completed Jobs', icon: CheckCircle2 },
-  { id: 'failed', label: '7. Failed Jobs', icon: AlertTriangle },
-  { id: 'history', label: '8. Print History', icon: History },
-  { id: 'settings', label: '9. Print Settings', icon: Settings },
-  { id: 'ai_config', label: '10. AI API Configuration', icon: Bot },
+  { id: 'batch_builder', label: '5. A4 / 4×6 Batch Builder', icon: Layers },
+  { id: 'queue', label: '6. Print Queue', icon: ListOrdered },
+  { id: 'completed', label: '7. Completed Jobs', icon: CheckCircle2 },
+  { id: 'failed', label: '8. Failed Jobs', icon: AlertTriangle },
+  { id: 'history', label: '9. Print History', icon: History },
+  { id: 'settings', label: '10. Print Settings', icon: Settings },
+  { id: 'ai_config', label: '11. AI API Configuration', icon: Bot },
 ];
 
 const STATUS_BADGE: Record<string, string> = {
@@ -693,6 +698,15 @@ export default function PrintStudioPage() {
                       type="button"
                       size="sm"
                       variant="outline"
+                      onClick={() => setSection('batch_builder')}
+                      className="h-7 text-[11px]"
+                    >
+                      <Layers className="size-3 mr-1" /> Batch A4 Sheet Builder
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
                       onClick={() => setSection('settings')}
                       className="h-7 text-[11px]"
                     >
@@ -701,6 +715,116 @@ export default function PrintStudioPage() {
                   </div>
                 </div>
               )}
+
+              {/* CRM Paid / Approval-Ready Orders Notification Queue */}
+              {(() => {
+                const approvalQueue = jobs.filter(
+                  (j) =>
+                    !['printed', 'cancelled', 'failed', 'printing'].includes(j.status) &&
+                    (j.payment_status === 'paid' ||
+                      j.payment_status === 'verification_pending' ||
+                      j.payment_status === 'cash_pending'),
+                );
+                if (approvalQueue.length === 0) return null;
+                return (
+                  <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 space-y-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold flex items-center gap-2 text-amber-300">
+                        <Bell className="size-4" />
+                        Print Approval Requests ({approvalQueue.length}) — Final Owner Print Control
+                      </h3>
+                      <span className="text-[11px] text-muted-foreground">
+                        Physical printing only begins after your explicit approval click.
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                      {approvalQueue.slice(0, 6).map((job) => {
+                        const thumb =
+                          job.files?.find((f) => f.file_role === 'working') ??
+                          job.files?.find((f) => f.file_role === 'original') ??
+                          job.files?.[0];
+                        return (
+                          <div
+                            key={job.id}
+                            className="rounded-lg border border-border bg-card p-3 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              {thumb?.signed_url && thumb.mime_type.startsWith('image/') && (
+                                /* eslint-disable-next-line @next/next/no-img-element */
+                                <img
+                                  src={thumb.signed_url}
+                                  alt={job.customer_name}
+                                  className="size-12 rounded border object-cover bg-white shrink-0"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <div className="font-bold truncate">
+                                  {job.job_code} • {job.customer_name || 'Customer'}
+                                </div>
+                                <div className="text-[11px] text-muted-foreground truncate">
+                                  {job.package_name || job.service_name || job.job_type} •{' '}
+                                  <strong>{job.copies} copies</strong> • ₹
+                                  {Number(job.estimated_amount_inr ?? 0).toFixed(2)}
+                                </div>
+                                <div className="mt-1 flex flex-wrap gap-1">
+                                  <Badge
+                                    variant="outline"
+                                    className={
+                                      job.payment_status === 'paid'
+                                        ? 'border-emerald-500/40 text-emerald-400 text-[10px]'
+                                        : 'border-amber-500/40 text-amber-400 text-[10px]'
+                                    }
+                                  >
+                                    {(job.payment_status || 'unpaid').replace(/_/g, ' ')}
+                                  </Badge>
+                                  <Badge variant="outline" className="text-[10px]">
+                                    {(job.workflow_stage || job.status).replace(/_/g, ' ')}
+                                  </Badge>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-col gap-1 shrink-0">
+                              {canEditAdmin && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  onClick={() => openPrintSettingsModal(job)}
+                                  className="h-7 gap-1 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white"
+                                >
+                                  <Printer className="size-3" /> Approve &amp; Print
+                                </Button>
+                              )}
+                              <div className="flex gap-1">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => openInspectOrderModal(job)}
+                                  className="h-6 px-2 text-[10px]"
+                                >
+                                  Edit
+                                </Button>
+                                {canEditAdmin && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => void handlePaymentDecision(job, 'reject')}
+                                    className="h-6 px-2 text-[10px] text-rose-400"
+                                  >
+                                    Reject
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Drag & Drop Quick Intake */}
               <div
@@ -1087,6 +1211,15 @@ export default function PrintStudioPage() {
             />
           )}
 
+          {section === 'batch_builder' && (
+            <BatchPhotoSheetPanel
+              canEdit={canEditAdmin}
+              devices={devices}
+              defaultPrinterName={defaultSettings.printer_name}
+              onRefreshParent={() => loadAll()}
+            />
+          )}
+
           {section === 'queue' && (
             <div className="rounded-xl border border-border bg-card p-4 space-y-3 text-xs">
               <h3 className="text-sm font-bold">Active Print Queue (Local Windows Spooler)</h3>
@@ -1159,34 +1292,72 @@ export default function PrintStudioPage() {
                   <table className="w-full text-left">
                     <thead className="border-b border-border text-muted-foreground">
                       <tr>
+                        <th className="py-2 pr-3">Order ID</th>
                         <th className="py-2 pr-3">Customer</th>
                         <th className="py-2 pr-3">File</th>
-                        <th className="py-2 pr-3">Printer</th>
-                        <th className="py-2 pr-3">Specs</th>
-                        <th className="py-2 pr-3">Outcome</th>
-                        <th className="py-2">Time</th>
+                        <th className="py-2 pr-3">Printer Used</th>
+                        <th className="py-2 pr-3">Paper / Specs</th>
+                        <th className="py-2 pr-3">Ordered / Printed</th>
+                        <th className="py-2 pr-3">Payment</th>
+                        <th className="py-2 pr-3">Result</th>
+                        <th className="py-2 pr-3">Print Date</th>
+                        <th className="py-2 text-right">Reprint</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/50">
-                      {historyItems.map((h) => (
-                        <tr key={h.id}>
-                          <td className="py-2 pr-3 font-medium">
-                            {h.customer_name} {h.customer_phone && `(${h.customer_phone})`}
-                          </td>
-                          <td className="py-2 pr-3">{h.file_name}</td>
-                          <td className="py-2 pr-3">{h.printer_name}</td>
-                          <td className="py-2 pr-3">
-                            {h.paper_size} • {h.color_mode} • {h.copies}× ({h.pages_printed}p)
-                          </td>
-                          <td className="py-2 pr-3">
-                            <Badge variant="outline">{h.outcome}</Badge>
-                            {h.failure_reason && (
-                              <span className="text-rose-400 ml-1">{h.failure_reason}</span>
-                            )}
-                          </td>
-                          <td className="py-2">{new Date(h.printed_at).toLocaleString()}</td>
-                        </tr>
-                      ))}
+                      {historyItems.map((h) => {
+                        const linkedJob = jobs.find((j) => j.id === h.print_job_id);
+                        return (
+                          <tr key={h.id}>
+                            <td className="py-2 pr-3 font-mono font-semibold">
+                              {h.order_code || linkedJob?.job_code || '—'}
+                            </td>
+                            <td className="py-2 pr-3 font-medium">
+                              {h.customer_name} {h.customer_phone && `(${h.customer_phone})`}
+                            </td>
+                            <td className="py-2 pr-3">{h.file_name}</td>
+                            <td className="py-2 pr-3">{h.printer_name}</td>
+                            <td className="py-2 pr-3">
+                              {h.paper_size} ({h.paper_type || 'plain'}) • {h.color_mode}
+                            </td>
+                            <td className="py-2 pr-3">
+                              {h.copies_ordered ?? h.copies} ord / {h.copies} prt ({h.pages_printed}p)
+                            </td>
+                            <td className="py-2 pr-3 capitalize">
+                              {(h.payment_status || linkedJob?.payment_status || 'unpaid').replace(/_/g, ' ')}
+                            </td>
+                            <td className="py-2 pr-3">
+                              <Badge
+                                variant="outline"
+                                className={
+                                  h.outcome === 'printed'
+                                    ? 'border-emerald-500/40 text-emerald-400'
+                                    : 'border-rose-500/40 text-rose-400'
+                                }
+                              >
+                                {h.outcome}
+                              </Badge>
+                              {h.failure_reason && (
+                                <span className="text-rose-400 ml-1">{h.failure_reason}</span>
+                              )}
+                            </td>
+                            <td className="py-2 pr-3">{new Date(h.printed_at).toLocaleString()}</td>
+                            <td className="py-2 text-right">
+                              {linkedJob && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => openPrintSettingsModal(linkedJob)}
+                                  className="h-7 gap-1 text-[11px]"
+                                >
+                                  <RefreshCw className="size-3" /> Reprint
+                                </Button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

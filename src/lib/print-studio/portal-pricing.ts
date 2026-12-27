@@ -1,8 +1,163 @@
 import type {
+  PrintApprovalNotificationSettings,
+  PrintBatchPrintingRules,
   PrintDocumentLayoutPreset,
+  PrintPassportPackage,
   PrintPortalPricingRules,
   PrintServiceCatalogItem,
+  PrintServicePrinterConfig,
+  PrintSheetLayoutSettings,
 } from '@/types';
+
+export const DEFAULT_PASSPORT_PACKAGES: PrintPassportPackage[] = [
+  {
+    id: 'pkg_basic_3',
+    name: 'Basic',
+    copies: 3,
+    priceInr: 20,
+    paperSize: '4x6',
+    enabled: true,
+    description: '3 Passport Photos (Studio Processed)',
+  },
+  {
+    id: 'pkg_standard_6',
+    name: 'Standard',
+    copies: 6,
+    priceInr: 30,
+    paperSize: '4x6',
+    enabled: true,
+    description: '6 Passport Photos (Most Popular)',
+  },
+  {
+    id: 'pkg_premium_12',
+    name: 'Premium',
+    copies: 12,
+    priceInr: 50,
+    paperSize: 'A4',
+    enabled: true,
+    description: '12 Passport Photos (Family / Value Pack)',
+  },
+];
+
+export const DEFAULT_SERVICE_PRINTER_CONFIG: PrintServicePrinterConfig = {
+  passport_photo: {
+    deviceId: null,
+    printerName: '',
+    paperSize: '4x6',
+    paperType: 'photo',
+    printQuality: 'photo',
+    colorMode: 'color',
+  },
+  document_xerox: {
+    deviceId: null,
+    printerName: '',
+    paperSize: 'A4',
+    paperType: 'plain',
+    printQuality: 'high',
+    colorMode: 'bw',
+  },
+  color_photo: {
+    deviceId: null,
+    printerName: '',
+    paperSize: '4x6',
+    paperType: 'glossy',
+    printQuality: 'photo',
+    colorMode: 'color',
+  },
+};
+
+export const DEFAULT_A4_SHEET_SETTINGS: PrintSheetLayoutSettings = {
+  paperSize: 'A4',
+  orientation: 'portrait',
+  marginMm: 6,
+  spacingMm: 3,
+  cutGuides: true,
+  showCustomerLabelOutsidePhoto: true,
+};
+
+export const DEFAULT_4X6_SHEET_SETTINGS: PrintSheetLayoutSettings = {
+  paperSize: '4x6',
+  orientation: 'landscape',
+  marginMm: 3,
+  spacingMm: 2,
+  cutGuides: true,
+  showCustomerLabelOutsidePhoto: true,
+};
+
+export const DEFAULT_BATCH_PRINTING_RULES: PrintBatchPrintingRules = {
+  allowMultiCustomerBatch: true,
+  preserveCustomerPackageCopies: true,
+  preventOverlappingPlacement: true,
+  maxOrdersPerBatch: 12,
+  autoCreateAdditionalSheets: true,
+};
+
+export const DEFAULT_APPROVAL_NOTIFICATION_SETTINGS: PrintApprovalNotificationSettings = {
+  notifyOnPaidOrder: true,
+  notifyOnCashOrder: true,
+  notifyOnBatchReady: true,
+  requireExplicitAdminApproval: true,
+};
+
+export function resolvePassportPackages(
+  saved?: PrintPassportPackage[] | null,
+): PrintPassportPackage[] {
+  if (Array.isArray(saved) && saved.length > 0) {
+    return saved.map((pkg) => ({
+      ...pkg,
+      copies: Math.max(1, Math.round(Number(pkg.copies || 1))),
+      priceInr: Math.max(0, Number(pkg.priceInr || 0)),
+      enabled: pkg.enabled !== false,
+    }));
+  }
+  return DEFAULT_PASSPORT_PACKAGES.map((p) => ({ ...p }));
+}
+
+export function resolveServicePrinterConfig(
+  saved?: Partial<PrintServicePrinterConfig> | null,
+): PrintServicePrinterConfig {
+  return {
+    passport_photo: {
+      ...DEFAULT_SERVICE_PRINTER_CONFIG.passport_photo,
+      ...(saved?.passport_photo ?? {}),
+    },
+    document_xerox: {
+      ...DEFAULT_SERVICE_PRINTER_CONFIG.document_xerox,
+      ...(saved?.document_xerox ?? {}),
+      colorMode: 'bw',
+    },
+    color_photo: {
+      ...DEFAULT_SERVICE_PRINTER_CONFIG.color_photo,
+      ...(saved?.color_photo ?? {}),
+    },
+  };
+}
+
+export function resolveSheetLayoutSettings(
+  savedA4?: Partial<PrintSheetLayoutSettings> | null,
+  saved4x6?: Partial<PrintSheetLayoutSettings> | null,
+): { a4: PrintSheetLayoutSettings; s4x6: PrintSheetLayoutSettings } {
+  return {
+    a4: { ...DEFAULT_A4_SHEET_SETTINGS, ...(savedA4 ?? {}), paperSize: 'A4' },
+    s4x6: { ...DEFAULT_4X6_SHEET_SETTINGS, ...(saved4x6 ?? {}), paperSize: '4x6' },
+  };
+}
+
+export function resolveBatchRules(
+  saved?: Partial<PrintBatchPrintingRules> | null,
+): PrintBatchPrintingRules {
+  return { ...DEFAULT_BATCH_PRINTING_RULES, ...(saved ?? {}) };
+}
+
+export function resolveApprovalNotificationSettings(
+  saved?: Partial<PrintApprovalNotificationSettings> | null,
+): PrintApprovalNotificationSettings {
+  return {
+    ...DEFAULT_APPROVAL_NOTIFICATION_SETTINGS,
+    ...(saved ?? {}),
+    requireExplicitAdminApproval: true, // Always enforce owner/admin final approval
+  };
+}
 
 export const DEFAULT_PORTAL_PRICING: PrintPortalPricingRules = {
   bwPerPageInr: 2,
@@ -231,6 +386,7 @@ export function resolveServiceCatalog(
 
 export function calculateCatalogOrderPrice(args: {
   service?: PrintServiceCatalogItem | null;
+  passportPackage?: PrintPassportPackage | null;
   serviceType?: 'document' | 'passport_photo' | 'photo';
   pageCount: number;
   copies: number;
@@ -247,6 +403,21 @@ export function calculateCatalogOrderPrice(args: {
   duplexMode: 'single' | 'double';
   breakdownLabel: string;
 } {
+  if (args.passportPackage) {
+    const pkg = args.passportPackage;
+    const pkgCopies = Math.max(1, Math.round(pkg.copies || 1));
+    const pkgTotal = Number(Math.max(0, pkg.priceInr || 0).toFixed(2));
+    return {
+      unitPriceInr: Number((pkgTotal / pkgCopies).toFixed(2)),
+      pageCount: 1,
+      copies: pkgCopies,
+      totalInr: pkgTotal,
+      colorMode: 'color',
+      duplexMode: 'single',
+      breakdownLabel: `${pkg.name} Package (${pkgCopies} passport copies) = ₹${pkgTotal.toFixed(2)}`,
+    };
+  }
+
   const svc = args.service;
   const pages = Math.max(1, Math.round(args.pageCount || 1));
   const requestedCopies = Math.max(1, Math.round(args.copies || 1));

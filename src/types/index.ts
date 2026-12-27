@@ -1289,6 +1289,10 @@ export interface PrintJobRecord {
   document_layout?: string;
   front_back_required?: boolean;
   pricing_snapshot?: Record<string, unknown>;
+  package_id?: string | null;
+  package_name?: string;
+  passport_preset_id?: string | null;
+  batch_id?: string | null;
   created_at: string;
   updated_at: string;
   files?: PrintJobFileRecord[];
@@ -1335,6 +1339,10 @@ export interface PrintHistoryRecord {
   pages_printed: number;
   outcome: 'printed' | 'failed' | 'cancelled';
   failure_reason?: string | null;
+  order_code?: string;
+  copies_ordered?: number;
+  paper_type?: string;
+  payment_status?: string;
   printed_at: string;
   created_at: string;
 }
@@ -1476,6 +1484,97 @@ export interface PrintDocumentLayoutPreset {
   description?: string;
 }
 
+export interface PrintPassportPackage {
+  id: string;
+  name: string;
+  copies: number;
+  priceInr: number;
+  presetId?: string;
+  paperSize?: 'A4' | '4x6';
+  enabled: boolean;
+  description?: string;
+}
+
+export interface PrintServicePrinterProfile {
+  deviceId?: string | null;
+  printerName: string;
+  paperSize: 'A4' | 'A5' | 'A3' | 'Legal' | 'Letter' | '4x6' | '5x7' | 'custom';
+  paperType: 'plain' | 'glossy' | 'matte' | 'photo' | 'cardstock';
+  printQuality: 'draft' | 'normal' | 'high' | 'photo';
+  colorMode: 'color' | 'grayscale' | 'bw';
+}
+
+export interface PrintServicePrinterConfig {
+  passport_photo: PrintServicePrinterProfile;
+  document_xerox: PrintServicePrinterProfile;
+  color_photo: PrintServicePrinterProfile;
+}
+
+export interface PrintSheetLayoutSettings {
+  paperSize: 'A4' | '4x6';
+  orientation: 'portrait' | 'landscape';
+  marginMm: number;
+  spacingMm: number;
+  cutGuides: boolean;
+  showCustomerLabelOutsidePhoto: boolean;
+}
+
+export interface PrintBatchPrintingRules {
+  allowMultiCustomerBatch: boolean;
+  preserveCustomerPackageCopies: boolean;
+  preventOverlappingPlacement: boolean;
+  maxOrdersPerBatch: number;
+  autoCreateAdditionalSheets: boolean;
+}
+
+export interface PrintApprovalNotificationSettings {
+  notifyOnPaidOrder: boolean;
+  notifyOnCashOrder: boolean;
+  notifyOnBatchReady: boolean;
+  requireExplicitAdminApproval: boolean;
+}
+
+export interface PrintBatchPlacementItem {
+  id: string;
+  printJobId: string;
+  jobCode: string;
+  customerName: string;
+  packageName?: string;
+  presetId: string;
+  widthMm: number;
+  heightMm: number;
+  copies: number;
+  rotateDeg?: 0 | 90 | 180 | 270;
+  manualPositions?: Array<{
+    pageIndex: number;
+    xMm: number;
+    yMm: number;
+  }>;
+}
+
+export interface PrintBatchRecord {
+  id: string;
+  account_id: string;
+  batch_code: string;
+  paper_size: 'A4' | '4x6';
+  orientation: 'portrait' | 'landscape';
+  sheets_required: number;
+  items: PrintBatchPlacementItem[];
+  sheet_options: PrintSheetLayoutSettings;
+  final_storage_path?: string | null;
+  final_signed_url?: string | null;
+  preview_storage_paths?: string[];
+  preview_signed_urls?: string[];
+  status: 'draft' | 'approved' | 'queued' | 'printing' | 'printed' | 'failed' | 'cancelled';
+  target_device_id?: string | null;
+  target_printer_name: string;
+  print_queue_id?: string | null;
+  approved_by?: string | null;
+  approved_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface PrintPortalSettingsRecord {
   id?: string;
   account_id: string;
@@ -1502,5 +1601,12 @@ export interface PrintPortalSettingsRecord {
   pricing_rules: PrintPortalPricingRules;
   service_catalog?: PrintServiceCatalogItem[];
   document_layout_presets?: PrintDocumentLayoutPreset[];
+  passport_packages?: PrintPassportPackage[];
+  default_passport_preset_id?: string;
+  service_printer_config?: PrintServicePrinterConfig;
+  a4_sheet_settings?: PrintSheetLayoutSettings;
+  sheet_4x6_settings?: PrintSheetLayoutSettings;
+  batch_printing_rules?: PrintBatchPrintingRules;
+  approval_notification_settings?: PrintApprovalNotificationSettings;
   notify_customer_whatsapp: boolean;
 }

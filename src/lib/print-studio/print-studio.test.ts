@@ -7,12 +7,15 @@ import sharp from 'sharp';
 import { PDFDocument } from 'pdf-lib';
 import { encrypt } from '@/lib/whatsapp/encryption';
 import {
+  autoPreparePassportPhoto,
+  buildMultiCustomerBatchSheetPdf,
   buildPassportPrintSheet,
   calculatePhotoSheetLayout,
   combineBuffersToPdf,
   composeFrontBackDocumentPdf,
   inspectPrintBuffer,
   manipulatePdfPages,
+  planMultiCustomerBatchLayout,
   processDocumentBuffer,
   renderPassportSinglePhoto,
   splitPdfToSinglePages,
@@ -31,13 +34,18 @@ import {
 import {
   calculateCatalogOrderPrice,
   calculatePrintOrderEstimate,
+  DEFAULT_A4_SHEET_SETTINGS,
+  DEFAULT_4X6_SHEET_SETTINGS,
   DEFAULT_DOCUMENT_LAYOUT_PRESETS,
+  DEFAULT_PASSPORT_PACKAGES,
   DEFAULT_SERVICE_CATALOG,
 } from './portal-pricing';
 import {
+  triggerAutoPrintIfEligible,
   verifyRazorpayPaymentSignature,
   verifyRazorpayWebhookSignature,
 } from './portal-service';
+import { DEFAULT_PASSPORT_PRESETS } from './constants';
 import { buildWhatsAppChatLink, formatWhatsAppInternationalDigits } from '@/app/api/whatsapp/qr/route';
 
 async function makeTestImageBuffer(width = 800, height = 1000): Promise<Buffer> {
@@ -448,5 +456,117 @@ describe('AI Print & Photo Studio Engines', () => {
     const link = buildWhatsAppChatLink('8145586606', 'Hello');
     expect(link.formattedPhone).toBe('+918145586606');
     expect(link.waLink).toBe('https://wa.me/918145586606?text=Hello');
+  });
+
+  it('calculates Passport Photo packages (Basic 3/6/12 copies) & prepares identity-preserving output', async () => {
+    const basic = DEFAULT_PASSPORT_PACKAGES.find((p) => p.copies === 3)!;
+    const standard = DEFAULT_PASSPORT_PACKAGES.find((p) => p.copies === 6)!;
+    const premium = DEFAULT_PASSPORT_PACKAGES.find((p) => p.copies === 12)!;
+
+    expect(calculateCatalogOrderPrice({ passportPackage: basic, pageCount: 1, copies: 1 }).totalInr).toBe(20);
+    expect(calculateCatalogOrderPrice({ passportPackage: standard, pageCount: 1, copies: 1 }).totalInr).toBe(30);
+    expect(calculateCatalogOrderPrice({ passportPackage: premium, pageCount: 1, copies: 1 }).totalInr).toBe(50);
+
+    const portrait = await makeTestImageBuffer(700, 900);
+    const prepared = await autoPreparePassportPhoto({
+      sourceBuffer: portrait,
+      preset: DEFAULT_PASSPORT_PRESETS[0],
+      copies: 6,
+      sheetPaperSize: '4x6',
+    });
+
+    const singleMeta = await sharp(prepared.singlePhotoJpg).metadata();
+    expect(singleMeta.width).toBeGreaterThan(350);
+    expect(prepared.qualityStatus).toBe('good');
+
+    const sheetPdf = await PDFDocument.load(prepared.sheetPdf);
+    expect(sheetPdf.getPageCount()).toBe(1);
+  });
+
+  it('combines multiple customers (3+6+12 copies) onto shared A4 & 4x6 batch sheets without overlap', async () => {
+    const custImg = await makeTestImageBuffer(450, 580);
+    const items = [
+      {
+        id: 'b1',
+        printJobId: 'job-a',
+        jobCode: 'PRT-A',
+        customerName: 'Customer A',
+        presetId: 'indian_passport_35x45',
+        widthMm: 35,
+        heightMm: 45,
+        copies: 3,
+        rotateDeg: 0 as const,
+        singlePhotoJpgBuffer: custImg,
+      },
+      {
+        id: 'b2',
+        printJobId: 'job-b',
+        jobCode: 'PRT-B',
+        customerName: 'Customer B',
+        presetId: 'indian_passport_35x45',
+        widthMm: 35,
+        heightMm: 45,
+        copies: 6,
+        rotateDeg: 0 as const,
+        singlePhotoJpgBuffer: custImg,
+      },
+      {
+        id: 'b3',
+        printJobId: 'job-c',
+        jobCode: 'PRT-C',
+        customerName: 'Customer C',
+        presetId: 'indian_passport_35x45',
+        widthMm: 35,
+        heightMm: 45,
+        copies: 12,
+        rotateDeg: 0 as const,
+        singlePhotoJpgBuffer: custImg,
+      },
+    ];
+
+    const a4Plan = planMultiCustomerBatchLayout(items, DEFAULT_A4_SHEET_SETTINGS);
+    expect(a4Plan.slots.length).toBe(21);
+    expect(a4Plan.sheetsRequired).toBeGreaterThanOrEqual(1);
+
+    // Ensure zero bounding-box overlap on every sheet
+    for (let p = 0; p < a4Plan.sheetsRequired; p++) {
+      const pageSlots = a4Plan.slots.filter((s) => s.pageIndex === p);
+      for (let i = 0; i < pageSlots.length; i++) {
+        for (let j = i + 1; j < pageSlots.length; j++) {
+          const a = pageSlots[i];
+          const b = pageSlots[j];
+          const overlaps = !(
+            a.xMm + a.widthMm <= b.xMm ||
+            b.xMm + b.widthMm <= a.xMm ||
+            a.yMm + a.heightMm <= b.yMm ||
+            b.yMm + b.heightMm <= a.yMm
+          );
+          expect(overlaps).toBe(false);
+        }
+      }
+    }
+
+    const built = await buildMultiCustomerBatchSheetPdf({
+      items,
+      sheetOptions: DEFAULT_A4_SHEET_SETTINGS,
+    });
+    const pdf = await PDFDocument.load(built.pdfBuffer);
+    expect(pdf.getPageCount()).toBe(built.plan.sheetsRequired);
+    expect(built.pagePreviewJpgs.length).toBe(built.plan.sheetsRequired);
+
+    // Smaller 4x6 paper must automatically split across multiple sheets when capacity exceeded
+    const smallPlan = planMultiCustomerBatchLayout(items, DEFAULT_4X6_SHEET_SETTINGS);
+    expect(smallPlan.slots.length).toBe(21);
+    expect(smallPlan.sheetsRequired).toBeGreaterThan(2);
+  });
+
+  it('blocks physical printing whenever explicit Admin actorUserId approval is missing', async () => {
+    const res = await triggerAutoPrintIfEligible({} as SupabaseClient, {
+      accountId: 'acc-1',
+      printJobId: 'job-1',
+      actorUserId: null,
+      reason: 'Payment webhook received without admin approval click',
+    });
+    expect(res).toEqual({ queued: false, status: 'awaiting_admin_approval' });
   });
 });

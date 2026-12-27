@@ -19,16 +19,27 @@ import {
   Pencil,
   IndianRupee,
   LayoutGrid,
+  Camera,
+  Layers,
+  Bell,
 } from 'lucide-react';
 import type {
+  PrintDeviceRecord,
   PrintDocumentLayoutPreset,
+  PrintPassportPackage,
   PrintPortalSettingsRecord,
   PrintServiceCatalogItem,
   PrintServiceCategory,
+  PrintServicePrinterProfile,
 } from '@/types';
 import {
+  resolveApprovalNotificationSettings,
+  resolveBatchRules,
   resolveDocumentLayouts,
+  resolvePassportPackages,
   resolveServiceCatalog,
+  resolveServicePrinterConfig,
+  resolveSheetLayoutSettings,
 } from '@/lib/print-studio/portal-pricing';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -36,7 +47,13 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 
-export function PortalPaymentSettingsPanel({ canEdit }: { canEdit: boolean }) {
+export function PortalPaymentSettingsPanel({
+  canEdit,
+  devices = [],
+}: {
+  canEdit: boolean;
+  devices?: PrintDeviceRecord[];
+}) {
   const [portal, setPortal] = useState<PrintPortalSettingsRecord | null>(null);
   const [portalUrl, setPortalUrl] = useState('');
   const [qrPngUrl, setQrPngUrl] = useState('');
@@ -55,6 +72,8 @@ export function PortalPaymentSettingsPanel({ canEdit }: { canEdit: boolean }) {
   const [editingService, setEditingService] = useState<PrintServiceCatalogItem | null>(null);
   // New / Edit Custom Document Layout state (inline drawer)
   const [editingLayout, setEditingLayout] = useState<PrintDocumentLayoutPreset | null>(null);
+  // New / Edit Passport Package state (inline drawer)
+  const [editingPkg, setEditingPkg] = useState<PrintPassportPackage | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -63,10 +82,19 @@ export function PortalPaymentSettingsPanel({ canEdit }: { canEdit: boolean }) {
       const data = await res.json();
       if (res.ok && data.portal) {
         const p = data.portal as PrintPortalSettingsRecord;
+        const sheets = resolveSheetLayoutSettings(p.a4_sheet_settings, p.sheet_4x6_settings);
         setPortal({
           ...p,
           service_catalog: resolveServiceCatalog(p.service_catalog, p.pricing_rules),
           document_layout_presets: resolveDocumentLayouts(p.document_layout_presets),
+          passport_packages: resolvePassportPackages(p.passport_packages),
+          service_printer_config: resolveServicePrinterConfig(p.service_printer_config),
+          a4_sheet_settings: sheets.a4,
+          sheet_4x6_settings: sheets.s4x6,
+          batch_printing_rules: resolveBatchRules(p.batch_printing_rules),
+          approval_notification_settings: resolveApprovalNotificationSettings(
+            p.approval_notification_settings,
+          ),
         });
         setPortalUrl(data.portalUrl || '');
         setQrPngUrl(data.qrPngDataUrl || '');
@@ -1122,6 +1150,537 @@ export function PortalPaymentSettingsPanel({ canEdit }: { canEdit: boolean }) {
           ))}
         </div>
       </div>
+
+      {/* SECTION E: CUSTOMER PASSPORT PHOTO PACKAGES & PRICING */}
+      {(() => {
+        const packages = portal.passport_packages ?? resolvePassportPackages([]);
+        const svcPrinters = resolveServicePrinterConfig(portal.service_printer_config);
+        const sheets = resolveSheetLayoutSettings(
+          portal.a4_sheet_settings,
+          portal.sheet_4x6_settings,
+        );
+        const batchRules = resolveBatchRules(portal.batch_printing_rules);
+        const notifCfg = resolveApprovalNotificationSettings(portal.approval_notification_settings);
+        const allPrinters = Array.from(
+          new Set(
+            devices.flatMap((d) => [
+              ...(d.printers ?? []).map((p) => p.name),
+              ...(d.default_printer_name ? [d.default_printer_name] : []),
+            ]),
+          ),
+        ).filter(Boolean);
+
+        const upsertPkg = () => {
+          if (!editingPkg || !editingPkg.name.trim()) {
+            toast.error('Enter a package name');
+            return;
+          }
+          const clean: PrintPassportPackage = {
+            ...editingPkg,
+            name: editingPkg.name.trim(),
+            copies: Math.max(1, Math.round(Number(editingPkg.copies || 1))),
+            priceInr: Math.max(0, Number(editingPkg.priceInr || 0)),
+          };
+          const exists = packages.some((x) => x.id === clean.id);
+          const next = {
+            ...portal,
+            passport_packages: exists
+              ? packages.map((x) => (x.id === clean.id ? clean : x))
+              : [...packages, clean],
+          };
+          setPortal(next);
+          setEditingPkg(null);
+          void handleSave(next);
+        };
+
+        const updateServicePrinter = (
+          key: 'passport_photo' | 'document_xerox' | 'color_photo',
+          patch: Partial<PrintServicePrinterProfile>,
+        ) => {
+          setPortal({
+            ...portal,
+            service_printer_config: {
+              ...svcPrinters,
+              [key]: { ...svcPrinters[key], ...patch },
+            },
+          });
+        };
+
+        return (
+          <>
+            <div className="rounded-xl border border-border bg-card p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
+                <div>
+                  <h4 className="font-bold text-sm flex items-center gap-1.5">
+                    <Camera className="size-4 text-sky-400" />
+                    E. Customer Passport Photo Packages &amp; Copy Pricing
+                  </h4>
+                  <p className="text-[11px] text-muted-foreground">
+                    Customers only see enabled copy packages (e.g. Basic 3 copies ₹20, Standard 6 copies ₹30, Premium 12 copies ₹50). Add unlimited packages or edit quantities and prices anytime.
+                  </p>
+                </div>
+                {canEdit && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() =>
+                      setEditingPkg({
+                        id: `pkg_${Date.now()}`,
+                        name: '',
+                        copies: 4,
+                        priceInr: 25,
+                        paperSize: '4x6',
+                        enabled: true,
+                        description: '',
+                      })
+                    }
+                    className="h-8 gap-1 text-xs"
+                  >
+                    <Plus className="size-3.5" /> Add Photo Package
+                  </Button>
+                )}
+              </div>
+
+              {editingPkg && (
+                <div className="rounded-xl border border-primary/40 bg-primary/5 p-3.5 space-y-3">
+                  <div className="font-bold text-xs">
+                    {packages.some((x) => x.id === editingPkg.id) ? 'Edit Photo Package' : 'New Photo Package'}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    <div>
+                      <Label className="text-[11px]">Package Name *</Label>
+                      <Input
+                        value={editingPkg.name}
+                        onChange={(e) => setEditingPkg({ ...editingPkg, name: e.target.value })}
+                        placeholder="e.g. Basic, Jumbo"
+                        className="mt-1 h-8 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-[11px]">Copies Count *</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={200}
+                        value={editingPkg.copies}
+                        onChange={(e) =>
+                          setEditingPkg({ ...editingPkg, copies: Number(e.target.value) })
+                        }
+                        className="mt-1 h-8 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-[11px]">Package Price (₹) *</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        step="1"
+                        value={editingPkg.priceInr}
+                        onChange={(e) =>
+                          setEditingPkg({ ...editingPkg, priceInr: Number(e.target.value) })
+                        }
+                        className="mt-1 h-8 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-[11px]">Short Customer Note</Label>
+                      <Input
+                        value={editingPkg.description ?? ''}
+                        onChange={(e) =>
+                          setEditingPkg({ ...editingPkg, description: e.target.value })
+                        }
+                        placeholder="Most Popular"
+                        className="mt-1 h-8 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setEditingPkg(null)}
+                      className="h-7 text-xs"
+                    >
+                      Cancel
+                    </Button>
+                    <Button type="button" size="sm" onClick={upsertPkg} className="h-7 text-xs">
+                      Save Package
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                {packages.map((pkg) => (
+                  <div
+                    key={pkg.id}
+                    className={`rounded-xl border p-3 space-y-2 ${
+                      pkg.enabled ? 'border-border bg-background/60' : 'border-border/50 opacity-55'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-bold text-sm">{pkg.name}</div>
+                      <Badge variant="outline" className="border-emerald-500/40 text-emerald-400 font-bold">
+                        {pkg.copies} Copies • ₹{pkg.priceInr}
+                      </Badge>
+                    </div>
+                    {pkg.description && (
+                      <div className="text-[11px] text-muted-foreground">{pkg.description}</div>
+                    )}
+                    {canEdit && (
+                      <div className="flex items-center justify-between pt-1">
+                        <Switch
+                          checked={pkg.enabled}
+                          onCheckedChange={(v) => {
+                            const next = {
+                              ...portal,
+                              passport_packages: packages.map((x) =>
+                                x.id === pkg.id ? { ...x, enabled: v } : x,
+                              ),
+                            };
+                            setPortal(next);
+                            void handleSave(next);
+                          }}
+                        />
+                        <div className="flex gap-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setEditingPkg({ ...pkg })}
+                            className="h-7 px-2"
+                          >
+                            <Pencil className="size-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              const next = {
+                                ...portal,
+                                passport_packages: packages.filter((x) => x.id !== pkg.id),
+                              };
+                              setPortal(next);
+                              void handleSave(next);
+                            }}
+                            className="h-7 px-2 text-destructive"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* SECTION F: ADMIN-ONLY PER-SERVICE PRINTER, PAPER & PRINT QUALITY ROUTING */}
+            <div className="rounded-xl border border-border bg-card p-4 space-y-4">
+              <div className="border-b border-border/60 pb-3">
+                <h4 className="font-bold text-sm flex items-center gap-1.5">
+                  <Printer className="size-4 text-primary" />
+                  F. Admin-Only Printer, Paper Type &amp; Service Routing
+                </h4>
+                <p className="text-[11px] text-muted-foreground">
+                  Assign different printers, paper sizes &amp; paper types per service. Customers NEVER see or change your printer settings.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                {(
+                  [
+                    { key: 'passport_photo', title: '1. Passport Photo Printer' },
+                    { key: 'document_xerox', title: '2. Document Xerox (B&W Only)' },
+                    { key: 'color_photo', title: '3. Colour Photo Printer' },
+                  ] as const
+                ).map((row) => {
+                  const cfg = svcPrinters[row.key];
+                  return (
+                    <div
+                      key={row.key}
+                      className="rounded-xl border border-border/80 bg-muted/15 p-3 space-y-2.5"
+                    >
+                      <div className="font-bold">{row.title}</div>
+                      <div>
+                        <Label className="text-[10px]">Default Connected Printer</Label>
+                        <Input
+                          list="service-printer-datalist"
+                          value={cfg.printerName}
+                          disabled={!canEdit}
+                          onChange={(e) =>
+                            updateServicePrinter(row.key, { printerName: e.target.value })
+                          }
+                          placeholder="Leave blank for PC default"
+                          className="mt-1 h-8 text-xs"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <Label className="text-[10px]">Paper Size</Label>
+                          <select
+                            value={cfg.paperSize}
+                            disabled={!canEdit}
+                            onChange={(e) =>
+                              updateServicePrinter(row.key, {
+                                paperSize: e.target.value as PrintServicePrinterProfile['paperSize'],
+                              })
+                            }
+                            className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                          >
+                            <option value="4x6">4×6 inch</option>
+                            <option value="A4">A4</option>
+                            <option value="5x7">5×7 inch</option>
+                            <option value="A3">A3</option>
+                            <option value="Legal">Legal</option>
+                          </select>
+                        </div>
+                        <div>
+                          <Label className="text-[10px]">Paper Type</Label>
+                          <select
+                            value={cfg.paperType}
+                            disabled={!canEdit}
+                            onChange={(e) =>
+                              updateServicePrinter(row.key, {
+                                paperType: e.target.value as PrintServicePrinterProfile['paperType'],
+                              })
+                            }
+                            className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                          >
+                            <option value="plain">Plain Paper</option>
+                            <option value="glossy">Glossy</option>
+                            <option value="matte">Matte</option>
+                            <option value="photo">Photo Paper</option>
+                            <option value="cardstock">Cardstock</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div>
+                        <Label className="text-[10px]">Print Quality</Label>
+                        <select
+                          value={cfg.printQuality}
+                          disabled={!canEdit}
+                          onChange={(e) =>
+                            updateServicePrinter(row.key, {
+                              printQuality: e.target.value as PrintServicePrinterProfile['printQuality'],
+                            })
+                          }
+                          className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                        >
+                          <option value="draft">Draft</option>
+                          <option value="normal">Normal</option>
+                          <option value="high">High</option>
+                          <option value="photo">Photo Studio Quality</option>
+                        </select>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <datalist id="service-printer-datalist">
+                {allPrinters.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+            </div>
+
+            {/* SECTION G: A4 & 4x6 SHEET LAYOUTS, BATCH RULES & APPROVAL NOTIFICATIONS */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+                <h4 className="font-bold text-sm flex items-center gap-1.5">
+                  <Layers className="size-4 text-sky-400" />
+                  G. A4 &amp; 4×6 Sheet Layout + Batch Printing Rules
+                </h4>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="rounded-lg border border-border/70 p-2.5 space-y-2">
+                    <div className="font-semibold">A4 Batch Sheet Defaults</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div>
+                        <Label className="text-[10px]">Margin (mm)</Label>
+                        <Input
+                          type="number"
+                          value={sheets.a4.marginMm}
+                          disabled={!canEdit}
+                          onChange={(e) =>
+                            setPortal({
+                              ...portal,
+                              a4_sheet_settings: {
+                                ...sheets.a4,
+                                marginMm: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="mt-0.5 h-7 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-[10px]">Gap (mm)</Label>
+                        <Input
+                          type="number"
+                          value={sheets.a4.spacingMm}
+                          disabled={!canEdit}
+                          onChange={(e) =>
+                            setPortal({
+                              ...portal,
+                              a4_sheet_settings: {
+                                ...sheets.a4,
+                                spacingMm: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="mt-0.5 h-7 text-xs"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-border/70 p-2.5 space-y-2">
+                    <div className="font-semibold">4×6 Sheet Defaults</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div>
+                        <Label className="text-[10px]">Margin (mm)</Label>
+                        <Input
+                          type="number"
+                          value={sheets.s4x6.marginMm}
+                          disabled={!canEdit}
+                          onChange={(e) =>
+                            setPortal({
+                              ...portal,
+                              sheet_4x6_settings: {
+                                ...sheets.s4x6,
+                                marginMm: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="mt-0.5 h-7 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-[10px]">Gap (mm)</Label>
+                        <Input
+                          type="number"
+                          value={sheets.s4x6.spacingMm}
+                          disabled={!canEdit}
+                          onChange={(e) =>
+                            setPortal({
+                              ...portal,
+                              sheet_4x6_settings: {
+                                ...sheets.s4x6,
+                                spacingMm: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="mt-0.5 h-7 text-xs"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center justify-between">
+                    <span>Combine multiple customers onto one sheet</span>
+                    <Switch
+                      checked={batchRules.allowMultiCustomerBatch}
+                      disabled={!canEdit}
+                      onCheckedChange={(v) =>
+                        setPortal({
+                          ...portal,
+                          batch_printing_rules: { ...batchRules, allowMultiCustomerBatch: v },
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Preserve customer package copy counts automatically</span>
+                    <Switch
+                      checked={batchRules.preserveCustomerPackageCopies}
+                      disabled={!canEdit}
+                      onCheckedChange={(v) =>
+                        setPortal({
+                          ...portal,
+                          batch_printing_rules: {
+                            ...batchRules,
+                            preserveCustomerPackageCopies: v,
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Auto-create additional pages on sheet overflow</span>
+                    <Switch
+                      checked={batchRules.autoCreateAdditionalSheets}
+                      disabled={!canEdit}
+                      onCheckedChange={(v) =>
+                        setPortal({
+                          ...portal,
+                          batch_printing_rules: { ...batchRules, autoCreateAdditionalSheets: v },
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+                <h4 className="font-bold text-sm flex items-center gap-1.5">
+                  <Bell className="size-4 text-amber-400" />
+                  H. Print Approval Notifications &amp; Owner Control
+                </h4>
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between rounded-lg border border-border/70 p-2.5">
+                    <div>
+                      <div className="font-semibold">Notify CRM Admins on Verified Paid Order</div>
+                      <div className="text-[10px] text-muted-foreground">
+                        Sends approval alert with Customer Name, Package, Copies &amp; Order ID.
+                      </div>
+                    </div>
+                    <Switch
+                      checked={notifCfg.notifyOnPaidOrder}
+                      disabled={!canEdit}
+                      onCheckedChange={(v) =>
+                        setPortal({
+                          ...portal,
+                          approval_notification_settings: { ...notifCfg, notifyOnPaidOrder: v },
+                        })
+                      }
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-lg border border-border/70 p-2.5">
+                    <div>
+                      <div className="font-semibold">Notify CRM Admins on Cash at Shop Order</div>
+                      <div className="text-[10px] text-muted-foreground">
+                        Alerts shop operator to collect cash and click Approve &amp; Print.
+                      </div>
+                    </div>
+                    <Switch
+                      checked={notifCfg.notifyOnCashOrder}
+                      disabled={!canEdit}
+                      onCheckedChange={(v) =>
+                        setPortal({
+                          ...portal,
+                          approval_notification_settings: { ...notifCfg, notifyOnCashOrder: v },
+                        })
+                      }
+                    />
+                  </div>
+
+                  <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-[11px] text-emerald-300 flex items-center gap-2">
+                    <ShieldCheck className="size-4 shrink-0" />
+                    <span>
+                      <strong>Final Owner Approval Enforced:</strong> Paid or cash orders NEVER print until you explicitly click Approve &amp; Print.
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </>
+        );
+      })()}
     </div>
   );
 }

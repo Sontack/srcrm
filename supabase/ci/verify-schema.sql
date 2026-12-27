@@ -270,6 +270,20 @@ BEGIN
     RAISE EXCEPTION 'Print Studio services / layouts / display_phone_number columns missing — migration 077 did not apply';
   END IF;
 
+  IF to_regclass('public.print_batches') IS NULL
+     OR NOT EXISTS (
+       SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'print_portal_settings' AND column_name = 'passport_packages'
+     ) OR NOT EXISTS (
+       SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'print_jobs' AND column_name = 'package_id'
+     ) OR NOT EXISTS (
+       SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'print_history' AND column_name = 'order_code'
+     ) THEN
+    RAISE EXCEPTION 'Print Studio packages / batch printing / history columns missing — migration 078 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;
