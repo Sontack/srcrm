@@ -1,8 +1,11 @@
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import crypto from 'node:crypto';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, it, expect } from 'vitest';
 import sharp from 'sharp';
 import { PDFDocument } from 'pdf-lib';
+import { encrypt } from '@/lib/whatsapp/encryption';
 import {
   buildPassportPrintSheet,
   calculatePhotoSheetLayout,
@@ -18,6 +21,17 @@ import {
   buildWindowsAgentInstallerBat,
   buildWindowsPrintAgentPs1,
 } from './windows-agent-bundle';
+import {
+  executeWithPrintKeyPool,
+  isPrintKeyAvailable,
+  sortPrintKeyCandidates,
+  type PrintKeyCandidate,
+} from './central-key-pool';
+import { calculatePrintOrderEstimate } from './portal-pricing';
+import {
+  verifyRazorpayPaymentSignature,
+  verifyRazorpayWebhookSignature,
+} from './portal-service';
 
 async function makeTestImageBuffer(width = 800, height = 1000): Promise<Buffer> {
   return await sharp({
@@ -167,5 +181,176 @@ describe('AI Print & Photo Studio Engines', () => {
     const bat = buildWindowsAgentInstallerBat();
     expect(bat).toContain('Register-ScheduledTask');
     expect(bat).toContain('srcrm-print-agent.ps1');
+  });
+
+  it('enforces Central AI Key Pool priority, daily quota, and automatic multi-provider failover', async () => {
+    const now = Date.UTC(2026, 11, 27, 10, 0, 0);
+
+    expect(
+      isPrintKeyAvailable(
+        { id: 'k1', is_active: true, status: 'active', daily_limit: 5, requests_today: 4, quota_reset_at: new Date(now + 3600_000).toISOString() },
+        now,
+      ),
+    ).toBe(true);
+
+    // Exhausted daily quota before reset -> blocked
+    expect(
+      isPrintKeyAvailable(
+        { id: 'k2', is_active: true, status: 'active', daily_limit: 5, requests_today: 5, quota_reset_at: new Date(now + 3600_000).toISOString() },
+        now,
+      ),
+    ).toBe(false);
+
+    // Daily quota after reset timestamp passes -> allowed again
+    expect(
+      isPrintKeyAvailable(
+        { id: 'k3', is_active: true, status: 'active', daily_limit: 5, requests_today: 5, quota_reset_at: new Date(now - 1000).toISOString() },
+        now,
+      ),
+    ).toBe(true);
+
+    const sorted = sortPrintKeyCandidates([
+      { id: 'b2', is_primary: false, priority: 20, created_at: '2026-01-02' },
+      { id: 'p1', is_primary: true, priority: 50, created_at: '2026-01-03' },
+      { id: 'b1', is_primary: false, priority: 5, created_at: '2026-01-01' },
+    ]);
+    expect(sorted.map((s) => s.id)).toEqual(['p1', 'b1', 'b2']);
+
+    const mockPool: PrintKeyCandidate[] = [
+      {
+        id: 'key-1',
+        label: 'Primary OpenAI',
+        provider: 'openai',
+        providerName: 'OpenAI',
+        model: 'gpt-4o-mini',
+        baseUrl: 'https://api.openai.com/v1',
+        apiKey: 'sk-primary-exhausted',
+        isPrimary: true,
+        priority: 1,
+      },
+      {
+        id: 'key-2',
+        label: 'Backup Gemini',
+        provider: 'gemini',
+        providerName: 'Gemini',
+        model: 'gemini-2.5-flash',
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+        apiKey: 'AIza-backup-healthy',
+        isPrimary: false,
+        priority: 2,
+      },
+    ];
+
+    const failoverRes = await executeWithPrintKeyPool(
+      {} as SupabaseClient,
+      'acc-1',
+      async (candidate) => {
+        if (candidate.id === 'key-1') {
+          throw new Error('429 insufficient_quota');
+        }
+        return `ok-via-${candidate.provider}`;
+      },
+      { overrideCandidates: mockPool, maxAttempts: 3 },
+    );
+
+    expect(failoverRes.result).toBe('ok-via-gemini');
+    expect(failoverRes.keyUsed.id).toBe('key-2');
+    expect(failoverRes.attempts).toBe(2);
+  });
+
+  it('calculates customer portal price estimates accurately', () => {
+    expect(
+      calculatePrintOrderEstimate({
+        serviceType: 'document',
+        pageCount: 5,
+        copies: 2,
+        colorMode: 'bw',
+        paperSize: 'A4',
+        pricing: {},
+      }),
+    ).toBe(20);
+
+    expect(
+      calculatePrintOrderEstimate({
+        serviceType: 'document',
+        pageCount: 3,
+        copies: 2,
+        colorMode: 'color',
+        paperSize: 'A4',
+        pricing: { colorPerPageInr: 12 },
+      }),
+    ).toBe(72);
+
+    expect(
+      calculatePrintOrderEstimate({
+        serviceType: 'passport_photo',
+        pageCount: 1,
+        copies: 2,
+        colorMode: 'color',
+        paperSize: '4x6',
+        pricing: { passportSheetInr: 60 },
+      }),
+    ).toBe(120);
+
+    expect(
+      calculatePrintOrderEstimate({
+        serviceType: 'photo',
+        pageCount: 2,
+        copies: 1,
+        colorMode: 'color',
+        paperSize: '4x6',
+        pricing: { photoPrint4x6Inr: 25 },
+      }),
+    ).toBe(50);
+  });
+
+  it('verifies Razorpay payment & webhook HMAC-SHA256 signatures strictly', () => {
+    const rawSecret = 'rzp_test_secret_abc_987';
+    const encryptedSecret = encrypt(rawSecret);
+
+    const validOrderSig = crypto
+      .createHmac('sha256', rawSecret)
+      .update('order_ABC123|pay_XYZ789')
+      .digest('hex');
+
+    expect(
+      verifyRazorpayPaymentSignature({
+        orderId: 'order_ABC123',
+        paymentId: 'pay_XYZ789',
+        signature: validOrderSig,
+        keySecretEncrypted: encryptedSecret,
+      }),
+    ).toBe(true);
+
+    expect(
+      verifyRazorpayPaymentSignature({
+        orderId: 'order_ABC123',
+        paymentId: 'pay_XYZ789',
+        signature: 'tampered_signature_000',
+        keySecretEncrypted: encryptedSecret,
+      }),
+    ).toBe(false);
+
+    const webhookBody = JSON.stringify({ event: 'payment.captured', id: 'evt_1' });
+    const validWebhookSig = crypto
+      .createHmac('sha256', rawSecret)
+      .update(webhookBody)
+      .digest('hex');
+
+    expect(
+      verifyRazorpayWebhookSignature({
+        rawBody: webhookBody,
+        signatureHeader: validWebhookSig,
+        webhookSecretEncrypted: encryptedSecret,
+      }),
+    ).toBe(true);
+
+    expect(
+      verifyRazorpayWebhookSignature({
+        rawBody: `${webhookBody} `,
+        signatureHeader: validWebhookSig,
+        webhookSecretEncrypted: encryptedSecret,
+      }),
+    ).toBe(false);
   });
 });

@@ -7,11 +7,17 @@ import {
   CheckCircle2,
   KeyRound,
   Loader2,
-  Save,
+  Plus,
+  Star,
   TestTube2,
+  Trash2,
   XCircle,
 } from 'lucide-react';
-import type { PrintAgentConfigRecord, PrintAgentRole } from '@/types';
+import type {
+  PrintAgentConfigRecord,
+  PrintAgentRole,
+  PrintAiKeyRecord,
+} from '@/types';
 import { PRINT_AGENT_ROLE_META } from '@/lib/print-studio/constants';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -33,21 +39,35 @@ interface UsageLogRow {
 }
 
 export function AiAgentsConfigPanel({ canEdit }: { canEdit: boolean }) {
+  const [keys, setKeys] = useState<PrintAiKeyRecord[]>([]);
   const [agents, setAgents] = useState<PrintAgentConfigRecord[]>([]);
   const [usageLogs, setUsageLogs] = useState<UsageLogRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [apiKeyDrafts, setApiKeyDrafts] = useState<Record<string, string>>({});
-  const [savingRole, setSavingRole] = useState<string | null>(null);
-  const [testingRole, setTestingRole] = useState<string | null>(null);
+
+  // Add Central Key Form (auto-detects provider & model)
+  const [newLabel, setNewLabel] = useState('');
+  const [newApiKey, setNewApiKey] = useState('');
+  const [newModel, setNewModel] = useState('');
+  const [newBaseUrl, setNewBaseUrl] = useState('');
+  const [newPriority, setNewPriority] = useState(1);
+  const [newDailyLimit, setNewDailyLimit] = useState<string>('');
+  const [newIsPrimary, setNewIsPrimary] = useState(false);
+  const [savingKey, setSavingKey] = useState(false);
+  const [testingKeyId, setTestingKeyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/print-studio/agents', { cache: 'no-store' });
-      const data = await res.json();
-      if (res.ok) {
-        setAgents(data.agents ?? []);
-        setUsageLogs(data.usageLogs ?? []);
+      const [keysRes, agentsRes] = await Promise.all([
+        fetch('/api/print-studio/keys', { cache: 'no-store' }),
+        fetch('/api/print-studio/agents', { cache: 'no-store' }),
+      ]);
+      const keysJson = await keysRes.json();
+      const agentsJson = await agentsRes.json();
+      if (keysRes.ok) setKeys(keysJson.keys ?? []);
+      if (agentsRes.ok) {
+        setAgents(agentsJson.agents ?? []);
+        setUsageLogs(agentsJson.usageLogs ?? []);
       }
     } finally {
       setLoading(false);
@@ -58,237 +78,374 @@ export function AiAgentsConfigPanel({ canEdit }: { canEdit: boolean }) {
     void load();
   }, [load]);
 
-  const updateLocal = (role: PrintAgentRole, patch: Partial<PrintAgentConfigRecord>) => {
-    setAgents((prev) =>
-      prev.map((a) => (a.agent_role === role ? { ...a, ...patch } : a)),
-    );
-  };
-
-  const handleSave = async (agent: PrintAgentConfigRecord) => {
-    setSavingRole(agent.agent_role);
+  const handleAddKey = async () => {
+    if (!newApiKey.trim()) {
+      toast.error('Paste an API key (OpenAI, Gemini, OpenRouter, Groq, or compatible)');
+      return;
+    }
+    setSavingKey(true);
     try {
-      const res = await fetch('/api/print-studio/agents', {
-        method: 'PATCH',
+      const res = await fetch('/api/print-studio/keys', {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...agent,
-          api_key: apiKeyDrafts[agent.agent_role] ?? undefined,
+          label: newLabel.trim() || undefined,
+          api_key: newApiKey.trim(),
+          model: newModel.trim() || undefined,
+          base_url: newBaseUrl.trim() || undefined,
+          priority: newPriority,
+          daily_limit: newDailyLimit ? Number(newDailyLimit) : null,
+          is_primary: newIsPrimary || keys.length === 0,
+          is_active: true,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        toast.error(data.error ?? 'Failed to save Print Agent config');
+        toast.error(data.error ?? 'Failed to add AI key');
         return;
       }
-      setApiKeyDrafts((d) => ({ ...d, [agent.agent_role]: '' }));
-      toast.success(`${PRINT_AGENT_ROLE_META[agent.agent_role].title} configuration saved securely`);
+      toast.success(
+        `Added "${data.key.label}" (${data.key.provider_name} / ${data.key.model}) cleanly`,
+      );
+      setNewLabel('');
+      setNewApiKey('');
+      setNewModel('');
+      setNewBaseUrl('');
+      setNewDailyLimit('');
       await load();
     } finally {
-      setSavingRole(null);
+      setSavingKey(false);
     }
   };
 
-  const handleTest = async (agent: PrintAgentConfigRecord) => {
-    setTestingRole(agent.agent_role);
+  const handleKeyPatch = async (key: PrintAiKeyRecord, patch: Record<string, unknown>) => {
+    const res = await fetch('/api/print-studio/keys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: key.id, ...patch }),
+    });
+    if (res.ok) {
+      toast.success('Updated Central AI Key settings');
+      await load();
+    } else {
+      const d = await res.json();
+      toast.error(d.error ?? 'Failed to update key');
+    }
+  };
+
+  const handleTestKey = async (id: string) => {
+    setTestingKeyId(id);
     try {
-      const res = await fetch('/api/print-studio/agents', {
+      const res = await fetch('/api/print-studio/keys', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          agent_role: agent.agent_role,
-          provider: agent.provider,
-          model: agent.model,
-          base_url: agent.base_url,
-          api_key: apiKeyDrafts[agent.agent_role] ?? undefined,
-        }),
+        body: JSON.stringify({ action: 'test', id }),
       });
       const data = await res.json();
-      if (data.ok) {
-        toast.success(data.message);
-      } else {
-        toast.error(data.message ?? 'Connection test failed');
-      }
+      if (data.ok) toast.success(data.message);
+      else toast.error(data.message ?? 'Connection test failed');
       await load();
     } finally {
-      setTestingRole(null);
+      setTestingKeyId(null);
+    }
+  };
+
+  const handleDeleteKey = async (key: PrintAiKeyRecord) => {
+    if (!confirm(`Delete "${key.label}" (${key.key_hint}) from the Central Key Pool?`)) return;
+    const res = await fetch(`/api/print-studio/keys?id=${encodeURIComponent(key.id)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      toast.success('Removed key cleanly');
+      await load();
+    }
+  };
+
+  const toggleAgentRole = async (role: PrintAgentRole, enabled: boolean, agent: PrintAgentConfigRecord) => {
+    const res = await fetch('/api/print-studio/agents', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agent_role: role,
+        provider: agent.provider,
+        model: agent.model,
+        is_enabled: enabled,
+      }),
+    });
+    if (res.ok) {
+      toast.success(`${PRINT_AGENT_ROLE_META[role].title} ${enabled ? 'enabled' : 'paused'}`);
+      await load();
     }
   };
 
   if (loading) {
     return (
       <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" /> Loading dedicated Print Studio AI Agents...
+        <Loader2 className="size-4 animate-spin" /> Loading Central AI Key Pool &amp; Agent Roles...
       </div>
     );
   }
 
   return (
     <div className="space-y-6 text-xs">
-      <div className="rounded-xl border border-primary/30 bg-primary/5 p-3.5 text-xs space-y-1">
-        <div className="font-bold flex items-center gap-1.5 text-primary">
-          <KeyRound className="size-4" />
-          Cost-Optimized &amp; Isolated AI Architecture
+      {/* 1. CENTRAL AI API KEY POOL */}
+      <div className="rounded-xl border border-primary/30 bg-card p-4 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border/60 pb-3">
+          <div>
+            <h3 className="text-sm font-bold flex items-center gap-2">
+              <KeyRound className="size-4 text-primary" />
+              1. Central AI API Key Pool (Shared by All Print Studio Agents)
+            </h3>
+            <p className="text-[11px] text-muted-foreground">
+              Add multiple API keys across OpenAI, Gemini, OpenRouter, or compatible providers in ONE place. When a key hits a quota or rate limit, Print Studio automatically rotates to the next healthy key. Local Sharp &amp; PDF-lib handle resize/rotate/crop at zero AI cost.
+            </p>
+          </div>
+          <Badge variant="outline" className="border-emerald-500/40 text-emerald-400">
+            {keys.filter((k) => k.is_active && k.status !== 'invalid').length} Active Keys in Pool
+          </Badge>
         </div>
-        <p className="text-muted-foreground">
-          These API keys are encrypted at rest and completely separate from your WhatsApp Chatting AI. Standard resize, crop, border cleanup, passport sheet grids, and PDF combining run locally via Sharp &amp; pdf-lib at zero AI cost. Document OCR &amp; quality results are cached by SHA-256 hash so identical files never repeat paid calls.
-        </p>
+
+        {/* Add Key Form */}
+        {canEdit && (
+          <div className="rounded-xl border border-border/70 bg-muted/20 p-3.5 space-y-3">
+            <div className="font-semibold">Add API Key to Central Pool (Auto-Detects Provider &amp; Model)</div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-6">
+              <div className="sm:col-span-2">
+                <Label className="text-[11px]">API Key *</Label>
+                <Input
+                  type="password"
+                  value={newApiKey}
+                  onChange={(e) => setNewApiKey(e.target.value)}
+                  placeholder="sk-..., AIzaSy..., sk-or-..., gsk_..."
+                  className="mt-1 h-8 text-xs"
+                />
+              </div>
+              <div>
+                <Label className="text-[11px]">Label (Optional)</Label>
+                <Input
+                  value={newLabel}
+                  onChange={(e) => setNewLabel(e.target.value)}
+                  placeholder="e.g. Gemini Backup #2"
+                  className="mt-1 h-8 text-xs"
+                />
+              </div>
+              <div>
+                <Label className="text-[11px]">Model Override (Optional)</Label>
+                <Input
+                  value={newModel}
+                  onChange={(e) => setNewModel(e.target.value)}
+                  placeholder="Auto-detect"
+                  className="mt-1 h-8 text-xs"
+                />
+              </div>
+              <div>
+                <Label className="text-[11px]">Priority (1 = First)</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={newPriority}
+                  onChange={(e) => setNewPriority(Number(e.target.value))}
+                  className="mt-1 h-8 text-xs"
+                />
+              </div>
+              <div>
+                <Label className="text-[11px]">Daily Request Cap</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  value={newDailyLimit}
+                  onChange={(e) => setNewDailyLimit(e.target.value)}
+                  placeholder="Unlimited"
+                  className="mt-1 h-8 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-4">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newIsPrimary}
+                    onChange={(e) => setNewIsPrimary(e.target.checked)}
+                    className="accent-primary"
+                  />
+                  <span>Set as Primary Key</span>
+                </label>
+                <Input
+                  value={newBaseUrl}
+                  onChange={(e) => setNewBaseUrl(e.target.value)}
+                  placeholder="Optional custom Base URL"
+                  className="h-7 w-56 text-[11px]"
+                />
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleAddKey}
+                disabled={savingKey}
+                className="h-8 gap-1.5 text-xs"
+              >
+                {savingKey ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
+                Validate &amp; Add to Pool
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Saved Pool Table */}
+        {keys.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-border p-6 text-center text-muted-foreground">
+            No API keys added yet. Add 1 or more OpenAI / Gemini / OpenRouter keys above for smart OCR and quality checking.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {keys.map((k) => {
+              const remaining =
+                k.daily_limit && k.daily_limit > 0
+                  ? Math.max(0, k.daily_limit - (k.requests_today ?? 0))
+                  : null;
+              return (
+                <div
+                  key={k.id}
+                  className="rounded-xl border border-border/80 bg-background/50 p-3 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {k.is_primary && (
+                        <Badge className="bg-amber-500/20 text-amber-300 border-amber-500/40 text-[10px]" variant="outline">
+                          <Star className="size-3 mr-0.5" /> Primary
+                        </Badge>
+                      )}
+                      <span className="font-bold text-sm">{k.label}</span>
+                      <Badge variant="outline" className="text-[10px]">
+                        {k.provider_name} • {k.model}
+                      </Badge>
+                      <Badge variant="outline" className="font-mono text-[10px]">
+                        {k.key_hint}
+                      </Badge>
+                      <Badge
+                        variant="outline"
+                        className={`text-[10px] ${
+                          k.status === 'active' || k.status === 'backup'
+                            ? 'border-emerald-500/40 text-emerald-400'
+                            : 'border-rose-500/40 text-rose-400'
+                        }`}
+                      >
+                        {k.status}
+                      </Badge>
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Priority #{k.priority} • Requests: {k.successful_requests}/{k.total_requests} ok
+                      {remaining !== null && ` • Remaining today: ${remaining}/${k.daily_limit}`}
+                      {k.last_error && (
+                        <span className="text-rose-400 ml-2">• Error: {k.last_error}</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {canEdit && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Switch
+                        checked={k.is_active}
+                        onCheckedChange={(v) => handleKeyPatch(k, { is_active: v })}
+                      />
+                      {!k.is_primary && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleKeyPatch(k, { is_primary: true })}
+                          className="h-7 text-[11px]"
+                        >
+                          Make Primary
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={testingKeyId === k.id}
+                        onClick={() => handleTestKey(k.id)}
+                        className="h-7 gap-1 text-[11px]"
+                      >
+                        {testingKeyId === k.id ? (
+                          <Loader2 className="size-3 animate-spin" />
+                        ) : (
+                          <TestTube2 className="size-3" />
+                        )}
+                        Test
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        onClick={() => handleDeleteKey(k)}
+                        className="size-7 text-destructive"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {agents.map((agent) => {
-          const meta = PRINT_AGENT_ROLE_META[agent.agent_role];
-          return (
-            <div
-              key={agent.agent_role}
-              className="rounded-xl border border-border bg-card p-4 space-y-3"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h4 className="text-sm font-bold flex items-center gap-1.5">
-                    <Bot className="size-4 text-primary" />
-                    {meta.title}
-                  </h4>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">
-                    {meta.description}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+      {/* 2. LOGICAL AGENT ROLES SHARING THE CENTRAL POOL */}
+      <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+        <div>
+          <h3 className="text-sm font-bold flex items-center gap-2">
+            <Bot className="size-4 text-primary" />
+            2. AI Agent Roles (Logically Separated, Shared Central Pool)
+          </h3>
+          <p className="text-[11px] text-muted-foreground">
+            All 5 Print Studio roles pull automatically from your Central Key Pool above with automatic fallback &amp; SHA-256 caching. Toggle individual roles on or off cleanly.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+          {agents.map((agent) => {
+            const meta = PRINT_AGENT_ROLE_META[agent.agent_role];
+            return (
+              <div
+                key={agent.agent_role}
+                className="rounded-xl border border-border/80 bg-background/50 p-3 space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-bold">{meta.title}</div>
                   <Switch
                     checked={agent.is_enabled}
                     disabled={!canEdit}
-                    onCheckedChange={(v) =>
-                      updateLocal(agent.agent_role, { is_enabled: v })
-                    }
+                    onCheckedChange={(v) => toggleAgentRole(agent.agent_role, v, agent)}
                   />
                 </div>
-              </div>
-
-              <div className="rounded-lg bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                {meta.costNote}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <Label className="text-[11px]">Provider</Label>
-                  <select
-                    value={agent.provider}
-                    disabled={!canEdit}
-                    onChange={(e) =>
-                      updateLocal(agent.agent_role, { provider: e.target.value })
-                    }
-                    className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-                  >
-                    <option value="openai">OpenAI</option>
-                    <option value="gemini">Google Gemini</option>
-                    <option value="openrouter">OpenRouter</option>
-                    <option value="openai_compatible">Custom Compatible API</option>
-                  </select>
+                <p className="text-[11px] text-muted-foreground">{meta.description}</p>
+                <div className="text-[10px] rounded bg-muted/30 px-2 py-1 text-muted-foreground">
+                  {meta.costNote}
                 </div>
-                <div>
-                  <Label className="text-[11px]">Model</Label>
-                  <Input
-                    value={agent.model}
-                    disabled={!canEdit}
-                    onChange={(e) =>
-                      updateLocal(agent.agent_role, { model: e.target.value })
-                    }
-                    placeholder="e.g. gpt-4o-mini / gemini-2.5-flash"
-                    className="mt-1 h-8 text-xs"
-                  />
-                </div>
-                <div className="col-span-2">
-                  <Label className="text-[11px]">
-                    Encrypted API Key{' '}
-                    {agent.key_hint ? `(Saved: ${agent.key_hint})` : '(Not set)'}
-                  </Label>
-                  <Input
-                    type="password"
-                    disabled={!canEdit}
-                    value={apiKeyDrafts[agent.agent_role] ?? ''}
-                    onChange={(e) =>
-                      setApiKeyDrafts((d) => ({
-                        ...d,
-                        [agent.agent_role]: e.target.value,
-                      }))
-                    }
-                    placeholder={
-                      agent.has_api_key
-                        ? 'Leave blank to keep existing encrypted key'
-                        : 'Paste dedicated API key...'
-                    }
-                    className="mt-1 h-8 text-xs"
-                  />
-                </div>
-                <div className="col-span-2">
-                  <Label className="text-[11px]">Custom Base URL (Optional)</Label>
-                  <Input
-                    value={agent.base_url ?? ''}
-                    disabled={!canEdit}
-                    onChange={(e) =>
-                      updateLocal(agent.agent_role, { base_url: e.target.value })
-                    }
-                    placeholder="Leave empty for provider default"
-                    className="mt-1 h-8 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div className="flex items-center gap-1.5 text-[11px]">
-                  {agent.last_test_status === 'ok' && (
-                    <Badge variant="outline" className="border-emerald-500/40 text-emerald-400 gap-1">
-                      <CheckCircle2 className="size-3" /> Verified
-                    </Badge>
-                  )}
-                  {agent.last_test_status === 'error' && (
-                    <Badge variant="outline" className="border-rose-500/40 text-rose-400 gap-1">
-                      <XCircle className="size-3" /> {agent.last_error || 'Error'}
-                    </Badge>
-                  )}
-                </div>
-
-                {canEdit && (
-                  <div className="flex gap-1.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={testingRole === agent.agent_role}
-                      onClick={() => handleTest(agent)}
-                      className="h-7 gap-1 text-xs"
-                    >
-                      {testingRole === agent.agent_role ? (
-                        <Loader2 className="size-3 animate-spin" />
-                      ) : (
-                        <TestTube2 className="size-3" />
-                      )}
-                      Test
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={savingRole === agent.agent_role}
-                      onClick={() => handleSave(agent)}
-                      className="h-7 gap-1 text-xs"
-                    >
-                      {savingRole === agent.agent_role ? (
-                        <Loader2 className="size-3 animate-spin" />
-                      ) : (
-                        <Save className="size-3" />
-                      )}
-                      Save
-                    </Button>
+                {agent.last_test_status === 'error' && (
+                  <div className="text-[10px] text-rose-400 flex items-center gap-1">
+                    <XCircle className="size-3" /> {agent.last_error}
+                  </div>
+                )}
+                {agent.last_test_status === 'ok' && (
+                  <div className="text-[10px] text-emerald-400 flex items-center gap-1">
+                    <CheckCircle2 className="size-3" /> Healthy
                   </div>
                 )}
               </div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
 
-      {/* Dedicated Agent Usage & Cache Logs */}
+      {/* 3. USAGE & CACHE LOG */}
       <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-        <h4 className="font-bold text-sm">Recent Print AI Usage &amp; Cache Savings</h4>
+        <h4 className="font-bold text-sm">AI Usage &amp; Cache Savings Log</h4>
         {usageLogs.length === 0 ? (
           <div className="text-muted-foreground py-4 text-center">
             No Print Studio AI API usage recorded yet.
@@ -298,7 +455,7 @@ export function AiAgentsConfigPanel({ canEdit }: { canEdit: boolean }) {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-border text-muted-foreground">
                 <tr>
-                  <th className="py-2 pr-3">Agent</th>
+                  <th className="py-2 pr-3">Agent Role</th>
                   <th className="py-2 pr-3">Provider / Model</th>
                   <th className="py-2 pr-3">Tokens</th>
                   <th className="py-2 pr-3">Status</th>

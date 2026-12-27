@@ -2,6 +2,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { decrypt, encrypt } from '@/lib/whatsapp/encryption';
 import { maskApiKey } from '@/lib/ai/keys-helper';
 import { PRINT_AGENT_ROLE_META } from './constants';
+import {
+  executeWithPrintKeyPool,
+  type PrintKeyCandidate,
+} from './central-key-pool';
 import type { PrintAgentConfigRecord, PrintAgentRole } from '@/types';
 
 export interface OcrResult {
@@ -161,16 +165,27 @@ export async function savePrintAgentConfig(
   };
 }
 
-async function resolveDecryptedAgentKey(
+async function isAgentRoleEnabled(
   db: SupabaseClient,
   accountId: string,
   role: PrintAgentRole,
-): Promise<{
-  provider: string;
-  model: string;
-  baseUrl: string;
-  apiKey: string;
-} | null> {
+): Promise<boolean> {
+  const { data } = await db
+    .from('print_agent_configs')
+    .select('is_enabled')
+    .eq('account_id', accountId)
+    .eq('agent_role', role)
+    .maybeSingle();
+
+  // Default ON when using Central Key Pool unless explicitly disabled by admin
+  return data ? Boolean(data.is_enabled) : true;
+}
+
+async function resolveFallbackLegacyKey(
+  db: SupabaseClient,
+  accountId: string,
+  role: PrintAgentRole,
+): Promise<PrintKeyCandidate | null> {
   const { data } = await db
     .from('print_agent_configs')
     .select('provider, model, base_url, api_key_encrypted, is_enabled')
@@ -186,10 +201,15 @@ async function resolveDecryptedAgentKey(
     const apiKey = decrypt(String(data.api_key_encrypted));
     if (!apiKey) return null;
     return {
+      id: `legacy-${role}`,
+      label: `Legacy ${role}`,
       provider: String(data.provider),
+      providerName: String(data.provider),
       model: String(data.model),
       baseUrl: defaultBaseUrlForProvider(String(data.provider), data.base_url as string | null),
       apiKey,
+      isPrimary: false,
+      priority: 99,
     };
   } catch {
     return null;
@@ -373,65 +393,77 @@ export async function runDedicatedOcrAgent(
     return { ...cached, cacheHit: true };
   }
 
-  const creds = await resolveDecryptedAgentKey(db, args.accountId, 'ocr_recognition');
-  if (!creds) {
+  const roleEnabled = await isAgentRoleEnabled(db, args.accountId, 'ocr_recognition');
+  if (!roleEnabled) {
     return {
       text: '',
       confidence: 0,
       uncertainAreas: [
         {
-          area: 'OCR Agent Not Configured',
-          text: '[MANUAL REVIEW NEEDED]',
-          reason:
-            'Configure and enable the dedicated OCR & Text Recognition Agent in Print Studio → AI API Configuration to extract Bengali/English text.',
+          area: 'OCR Agent Paused',
+          text: '[MANUAL REVIEW]',
+          reason: 'OCR & Text Recognition Agent is currently disabled in Print Studio Settings.',
         },
       ],
       cacheHit: false,
       providerUsed: 'local',
-      modelUsed: 'none',
+      modelUsed: 'disabled',
       tokensUsed: 0,
     };
   }
 
   try {
-    const res = await fetch(`${creds.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${creds.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: creds.model,
-        temperature: 0,
-        max_tokens: 1400,
-        messages: [
-          {
-            role: 'system',
-            content: `You are a strict Bengali + English Document OCR Transcription Agent.
+    const legacyFallback = await resolveFallbackLegacyKey(db, args.accountId, 'ocr_recognition');
+    const exec = await executeWithPrintKeyPool(
+      db,
+      args.accountId,
+      async (key) => {
+        const res = await fetch(`${key.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: key.model,
+            temperature: 0,
+            max_tokens: 1400,
+            messages: [
+              {
+                role: 'system',
+                content: `You are a strict Bengali + English Document OCR Transcription Agent.
 RULES:
 1. Transcribe ONLY clearly visible printed or handwritten text verbatim in original Bengali/English.
 2. NEVER invent, guess, autocomplete, or infer blurry digits, names, dates, Aadhaar/PAN numbers, or addresses.
 3. For any unreadable or faint section, mark it as "[UNCLEAR]" and list it in uncertainAreas.
 Return STRICT JSON only:
 {"text":"...", "confidence": 0-100, "uncertainAreas":[{"area":"...", "text":"[UNCLEAR]", "reason":"..."}]}`,
-          },
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: 'Extract exact Bengali/English text from this document image.' },
-              { type: 'image_url', image_url: { url: args.imageBase64DataUrl } },
+              },
+              {
+                role: 'user',
+                content: [
+                  { type: 'text', text: 'Extract exact Bengali/English text from this document image.' },
+                  { type: 'image_url', image_url: { url: args.imageBase64DataUrl } },
+                ],
+              },
             ],
-          },
-        ],
-      }),
-      signal: AbortSignal.timeout(25000),
-    });
+          }),
+          signal: AbortSignal.timeout(25000),
+        });
 
-    const json = await res.json();
-    if (!res.ok) {
-      throw new Error(json?.error?.message ?? `OCR provider HTTP ${res.status}`);
-    }
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(json?.error?.message ?? `OCR provider HTTP ${res.status}`);
+        }
+        return json;
+      },
+      {
+        maxAttempts: 4,
+        overrideCandidates: legacyFallback ? [legacyFallback] : undefined,
+      },
+    );
 
+    const json = exec.result;
     const rawContent = String(json?.choices?.[0]?.message?.content ?? '');
     const tokensUsed = Number(json?.usage?.total_tokens ?? 0);
     const match = rawContent.match(/\{[\s\S]*\}/);
@@ -442,8 +474,8 @@ Return STRICT JSON only:
       confidence: Math.max(0, Math.min(100, Number(parsed.confidence ?? 80))),
       uncertainAreas: Array.isArray(parsed.uncertainAreas) ? parsed.uncertainAreas : [],
       cacheHit: false,
-      providerUsed: creds.provider,
-      modelUsed: creds.model,
+      providerUsed: exec.keyUsed.providerName,
+      modelUsed: exec.keyUsed.model,
       tokensUsed,
     };
 
@@ -451,8 +483,8 @@ Return STRICT JSON only:
       accountId: args.accountId,
       printJobId: args.printJobId,
       agentRole: 'ocr_recognition',
-      provider: creds.provider,
-      model: creds.model,
+      provider: exec.keyUsed.provider,
+      model: exec.keyUsed.model,
       fileSha256: args.fileSha256,
       tokens: tokensUsed,
       cacheHit: false,
@@ -468,8 +500,8 @@ Return STRICT JSON only:
       accountId: args.accountId,
       printJobId: args.printJobId,
       agentRole: 'ocr_recognition',
-      provider: creds.provider,
-      model: creds.model,
+      provider: 'central-pool',
+      model: 'auto',
       fileSha256: args.fileSha256,
       tokens: 0,
       cacheHit: false,
@@ -480,10 +512,10 @@ Return STRICT JSON only:
     return {
       text: '',
       confidence: 0,
-      uncertainAreas: [{ area: 'OCR Error', text: '', reason: msg }],
+      uncertainAreas: [{ area: 'OCR Notice', text: '[MANUAL REVIEW NEEDED]', reason: msg }],
       cacheHit: false,
-      providerUsed: creds.provider,
-      modelUsed: creds.model,
+      providerUsed: 'central-pool',
+      modelUsed: 'none',
       tokensUsed: 0,
     };
   }
@@ -516,8 +548,8 @@ export async function runQualityCheckAgent(
     };
   }
 
-  const creds = await resolveDecryptedAgentKey(db, args.accountId, 'quality_check');
-  if (!creds || !args.imageBase64DataUrl) {
+  const roleEnabled = await isAgentRoleEnabled(db, args.accountId, 'quality_check');
+  if (!roleEnabled || !args.imageBase64DataUrl) {
     return {
       isReadable: true,
       recommendation: args.localStatus,
@@ -539,37 +571,41 @@ export async function runQualityCheckAgent(
 
   const startedAt = Date.now();
   try {
-    const res = await fetch(`${creds.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${creds.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: creds.model,
-        temperature: 0,
-        max_tokens: 300,
-        messages: [
-          {
-            role: 'system',
-            content:
-              'Assess whether this customer image/scan is clear enough to print. Return STRICT JSON: {"isReadable":boolean,"recommendation":"good"|"needs_review"|"poor_rejected","issues":string[]}',
-          },
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: 'Check print clarity, blur, glare, and cut-off edges.' },
-              { type: 'image_url', image_url: { url: args.imageBase64DataUrl } },
-            ],
-          },
-        ],
-      }),
-      signal: AbortSignal.timeout(15000),
+    const exec = await executeWithPrintKeyPool(db, args.accountId, async (key) => {
+      const res = await fetch(`${key.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${key.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: key.model,
+          temperature: 0,
+          max_tokens: 300,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Assess whether this customer image/scan is clear enough to print. Return STRICT JSON: {"isReadable":boolean,"recommendation":"good"|"needs_review"|"poor_rejected","issues":string[]}',
+            },
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: 'Check print clarity, blur, glare, and cut-off edges.' },
+                { type: 'image_url', image_url: { url: args.imageBase64DataUrl } },
+              ],
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error?.message ?? 'Quality check failed');
+      return json;
     });
 
-    const json = await res.json();
-    if (!res.ok) throw new Error(json?.error?.message ?? 'Quality check failed');
-
+    const json = exec.result;
     const rawContent = String(json?.choices?.[0]?.message?.content ?? '');
     const tokensUsed = Number(json?.usage?.total_tokens ?? 0);
     const match = rawContent.match(/\{[\s\S]*\}/);
@@ -600,8 +636,8 @@ export async function runQualityCheckAgent(
       accountId: args.accountId,
       printJobId: args.printJobId,
       agentRole: 'quality_check',
-      provider: creds.provider,
-      model: creds.model,
+      provider: exec.keyUsed.provider,
+      model: exec.keyUsed.model,
       fileSha256: args.fileSha256,
       tokens: tokensUsed,
       cacheHit: false,

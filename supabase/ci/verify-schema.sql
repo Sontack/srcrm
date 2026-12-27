@@ -244,6 +244,16 @@ BEGIN
     RAISE EXCEPTION 'print_settings extended columns missing — migration 075 did not apply';
   END IF;
 
+  IF to_regclass('public.print_ai_keys') IS NULL
+     OR to_regclass('public.print_portal_settings') IS NULL
+     OR to_regclass('public.print_payment_events') IS NULL
+     OR NOT EXISTS (
+       SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'print_jobs' AND column_name = 'workflow_stage'
+     ) THEN
+    RAISE EXCEPTION 'Central Print Key Pool / Portal / Payment columns missing — migration 076 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

@@ -1273,6 +1273,16 @@ export interface PrintJobRecord {
   quality_issues: string[];
   failure_reason?: string | null;
   retention_expires_at?: string | null;
+  order_source?: 'whatsapp' | 'portal' | 'manual';
+  workflow_stage?: PrintWorkflowStage;
+  payment_mode?: PrintPaymentMode;
+  payment_status?: PrintPaymentStatus;
+  estimated_amount_inr?: number;
+  paid_amount_inr?: number;
+  payment_reference?: string;
+  payment_verified_at?: string | null;
+  customer_status_token?: string | null;
+  print_options?: Record<string, unknown>;
   created_at: string;
   updated_at: string;
   files?: PrintJobFileRecord[];
@@ -1353,4 +1363,88 @@ export interface PrintJobEventRecord {
   message: string;
   metadata: Record<string, unknown>;
   created_at: string;
+}
+
+export type PrintWorkflowStage =
+  | 'uploaded'
+  | 'processing'
+  | 'preview_ready'
+  | 'payment_pending'
+  | 'approval_pending'
+  | 'approved'
+  | 'print_queue'
+  | 'printing'
+  | 'completed'
+  | 'failed'
+  | 'rejected'
+  | 'cancelled';
+
+export type PrintPaymentMode = 'none' | 'online' | 'cash';
+export type PrintPaymentStatus =
+  | 'unpaid'
+  | 'verification_pending'
+  | 'paid'
+  | 'cash_pending'
+  | 'failed'
+  | 'refunded';
+
+export interface PrintAiKeyRecord {
+  id: string;
+  account_id: string;
+  label: string;
+  provider: string;
+  provider_name: string;
+  model: string;
+  base_url?: string | null;
+  key_hint: string;
+  is_primary: boolean;
+  is_active: boolean;
+  priority: number;
+  daily_limit?: number | null;
+  requests_today: number;
+  quota_reset_at: string;
+  total_requests: number;
+  successful_requests: number;
+  failed_requests: number;
+  rate_limit_errors: number;
+  status: 'active' | 'backup' | 'rate_limited' | 'exhausted' | 'invalid' | 'disabled';
+  rate_limited_until?: string | null;
+  last_used_at?: string | null;
+  last_tested_at?: string | null;
+  last_error?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PrintPortalPricingRules {
+  bwPerPageInr: number;
+  colorPerPageInr: number;
+  passportSheetInr: number;
+  photoPrint4x6Inr: number;
+  photoPrintA4Inr: number;
+}
+
+export interface PrintPortalSettingsRecord {
+  id?: string;
+  account_id: string;
+  portal_slug: string;
+  portal_enabled: boolean;
+  portal_title: string;
+  portal_welcome_text: string;
+  max_file_size_mb: number;
+  allowed_formats: string[];
+  online_payment_enabled: boolean;
+  cash_payment_enabled: boolean;
+  payment_qr_storage_path?: string | null;
+  payment_qr_signed_url?: string | null;
+  payment_qr_mime_type?: string | null;
+  upi_id: string;
+  upi_payee_name: string;
+  payment_gateway_provider: 'none' | 'static_qr' | 'razorpay';
+  payment_gateway_key_id: string;
+  has_gateway_secret?: boolean;
+  has_webhook_secret?: boolean;
+  auto_print_verified_paid: boolean;
+  pricing_rules: PrintPortalPricingRules;
+  notify_customer_whatsapp: boolean;
 }

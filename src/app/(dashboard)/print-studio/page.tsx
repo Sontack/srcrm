@@ -25,6 +25,9 @@ import {
   Save,
   ShieldCheck,
   Search,
+  CreditCard,
+  QrCode,
+  ExternalLink,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { DEFAULT_PRINT_SETTINGS } from '@/lib/print-studio/constants';
@@ -111,6 +114,8 @@ export default function PrintStudioPage() {
   });
   const [queueItems, setQueueItems] = useState<PrintQueueRecord[]>([]);
   const [historyItems, setHistoryItems] = useState<PrintHistoryRecord[]>([]);
+  const [aiKeySummary, setAiKeySummary] = useState<{ total: number; healthy: number } | null>(null);
+  const [portalSlug, setPortalSlug] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [jobFilter, setJobFilter] = useState<string>('all');
@@ -149,10 +154,31 @@ export default function PrintStudioPage() {
         setQueueItems(queueJson.queue ?? []);
         setHistoryItems(queueJson.history ?? []);
       }
+
+      if (canEditAdmin) {
+        const [keysRes, portalRes] = await Promise.all([
+          fetch('/api/print-studio/keys', { cache: 'no-store' }),
+          fetch('/api/print-studio/portal', { cache: 'no-store' }),
+        ]);
+        if (keysRes.ok) {
+          const kJson = await keysRes.json();
+          const list = Array.isArray(kJson.keys) ? kJson.keys : [];
+          const healthy = list.filter((k: { is_enabled?: boolean; disabled_reason?: string | null }) => k.is_enabled && !k.disabled_reason).length;
+          setAiKeySummary({ total: list.length, healthy });
+        }
+        if (portalRes.ok) {
+          const pJson = await portalRes.json();
+          if (pJson.settings?.portal_slug && pJson.settings?.portal_enabled) {
+            setPortalSlug(String(pJson.settings.portal_slug));
+          } else {
+            setPortalSlug(null);
+          }
+        }
+      }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canEditAdmin]);
 
   useEffect(() => {
     if (!accountId) return;
@@ -348,6 +374,36 @@ export default function PrintStudioPage() {
     await loadAll();
   };
 
+  const handlePaymentDecision = async (
+    job: PrintJobRecord,
+    decision: 'approve_paid_and_queue' | 'approve_paid_only' | 'hold' | 'reject',
+  ) => {
+    const res = await fetch('/api/print-studio/payments/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        printJobId: job.id,
+        decision,
+        paidAmountInr: job.estimated_amount_inr ?? 0,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      toast.error(data.error ?? 'Failed to update payment & approval decision');
+      return;
+    }
+    toast.success(
+      decision === 'approve_paid_and_queue'
+        ? `${job.job_code} verified & added to Print Queue`
+        : decision === 'approve_paid_only'
+          ? `${job.job_code} marked Paid & Ready`
+          : decision === 'hold'
+            ? `${job.job_code} placed on Hold`
+            : `${job.job_code} rejected`,
+    );
+    await loadAll();
+  };
+
   const onlinePrintersCount = devices.filter((d) => d.status === 'online').length;
   const readyCount = jobs.filter((j) =>
     ['ready_to_print', 'waiting_admin_approval'].includes(j.status),
@@ -355,6 +411,21 @@ export default function PrintStudioPage() {
   const waitingCustomerCount = jobs.filter(
     (j) => j.status === 'waiting_customer_confirmation',
   ).length;
+  const paymentPendingCount = jobs.filter((j) =>
+    ['unpaid', 'gateway_pending', 'verification_pending', 'cash_pending'].includes(
+      j.payment_status ?? '',
+    ),
+  ).length;
+  const approvalPendingCount = jobs.filter((j) =>
+    ['payment_pending', 'approval_pending', 'preview_ready'].includes(
+      j.workflow_stage ?? '',
+    ),
+  ).length;
+  const processingCount = jobs.filter((j) =>
+    ['downloading', 'processing', 'printing'].includes(j.status),
+  ).length;
+  const completedCount = jobs.filter((j) => j.status === 'printed').length;
+  const failedCount = jobs.filter((j) => j.status === 'failed').length;
   const reviewCount = jobs.filter((j) => j.status === 'needs_manual_review').length;
 
   return (
@@ -436,26 +507,82 @@ export default function PrintStudioPage() {
           {section === 'dashboard' && (
             <div className="space-y-4">
               {/* Summary Metrics */}
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
                 <div className="rounded-xl border border-border bg-card p-3.5">
-                  <div className="text-[11px] text-muted-foreground">Waiting Customer Yes/No</div>
-                  <div className="text-2xl font-bold mt-1 text-amber-400">{waitingCustomerCount}</div>
+                  <div className="text-[11px] text-muted-foreground">Total Incoming Orders</div>
+                  <div className="text-2xl font-bold mt-1">{jobs.length}</div>
+                  <div className="text-[10px] text-muted-foreground mt-0.5">
+                    {waitingCustomerCount} awaiting WhatsApp reply
+                  </div>
                 </div>
                 <div className="rounded-xl border border-border bg-card p-3.5">
-                  <div className="text-[11px] text-muted-foreground">Ready for Admin Print</div>
-                  <div className="text-2xl font-bold mt-1 text-emerald-400">{readyCount}</div>
+                  <div className="text-[11px] text-muted-foreground">Payment / Approval Pending</div>
+                  <div className="text-2xl font-bold mt-1 text-amber-400">
+                    {paymentPendingCount}
+                  </div>
+                  <div className="text-[10px] text-muted-foreground mt-0.5">
+                    {approvalPendingCount} awaiting approval
+                  </div>
                 </div>
                 <div className="rounded-xl border border-border bg-card p-3.5">
-                  <div className="text-[11px] text-muted-foreground">Needs Manual Review</div>
-                  <div className="text-2xl font-bold mt-1 text-orange-400">{reviewCount}</div>
+                  <div className="text-[11px] text-muted-foreground">Processing / Ready / Queue</div>
+                  <div className="text-2xl font-bold mt-1 text-emerald-400">
+                    {readyCount}
+                  </div>
+                  <div className="text-[10px] text-muted-foreground mt-0.5">
+                    {processingCount} processing • {queueItems.length} in queue
+                  </div>
                 </div>
                 <div className="rounded-xl border border-border bg-card p-3.5">
-                  <div className="text-[11px] text-muted-foreground">Windows Print Agents Online</div>
+                  <div className="text-[11px] text-muted-foreground">Completed / Failed / Review</div>
+                  <div className="text-2xl font-bold mt-1 text-sky-400">
+                    {completedCount}
+                  </div>
+                  <div className="text-[10px] text-muted-foreground mt-0.5">
+                    {failedCount} failed • {reviewCount} review
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border bg-card p-3.5 col-span-2 sm:col-span-1">
+                  <div className="text-[11px] text-muted-foreground">Printers &amp; Central AI Pool</div>
                   <div className="text-2xl font-bold mt-1 text-primary">
-                    {onlinePrintersCount} / {devices.length}
+                    {onlinePrintersCount}/{devices.length} PCs
+                  </div>
+                  <div className="text-[10px] text-muted-foreground mt-0.5">
+                    AI Keys: {aiKeySummary ? `${aiKeySummary.healthy}/${aiKeySummary.total} active` : 'Admin view'}
                   </div>
                 </div>
               </div>
+
+              {portalSlug && (
+                <div className="rounded-xl border border-primary/30 bg-primary/5 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <QrCode className="size-4 text-primary" />
+                    <span>
+                      Customer QR Upload Portal is <strong>LIVE</strong> at{' '}
+                      <code className="text-[11px]">/print-portal/{portalSlug}</code>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <a
+                      href={`/print-portal/${portalSlug}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-md border border-primary/40 px-2.5 py-1 text-[11px] font-medium text-primary hover:bg-primary/10"
+                    >
+                      <ExternalLink className="size-3" /> Open Customer Portal
+                    </a>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setSection('settings')}
+                      className="h-7 text-[11px]"
+                    >
+                      Portal &amp; Payment Settings
+                    </Button>
+                  </div>
+                </div>
+              )}
 
               {/* Drag & Drop Quick Intake */}
               <div
@@ -649,6 +776,26 @@ export default function PrintStudioPage() {
                               <Badge variant="outline" className={STATUS_BADGE[job.status] ?? ''}>
                                 {job.status.replace(/_/g, ' ')}
                               </Badge>
+                              {job.order_source === 'portal' && (
+                                <Badge variant="outline" className="border-primary/40 text-primary">
+                                  QR Portal
+                                </Badge>
+                              )}
+                              {job.payment_mode && (
+                                <Badge
+                                  variant="outline"
+                                  className={
+                                    job.payment_status === 'paid'
+                                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                                      : 'border-amber-500/40 bg-amber-500/10 text-amber-400'
+                                  }
+                                >
+                                  {job.payment_mode.toUpperCase()} • {(job.payment_status ?? 'unpaid').replace(/_/g, ' ')}
+                                  {typeof job.estimated_amount_inr === 'number' && job.estimated_amount_inr > 0
+                                    ? ` • ₹${job.estimated_amount_inr}`
+                                    : ''}
+                                </Badge>
+                              )}
                               {job.customer_confirmed_at && (
                                 <Badge variant="outline" className="border-emerald-500/40 text-emerald-400">
                                   Customer Confirmed
@@ -657,6 +804,7 @@ export default function PrintStudioPage() {
                             </div>
                             <div className="text-[11px] text-muted-foreground">
                               Received: {new Date(job.created_at).toLocaleString()} • Type: {job.job_type} • File: {orig?.file_name ?? '-'} ({orig?.page_count ?? 1} page(s))
+                              {job.payment_reference ? ` • Ref/UTR: ${job.payment_reference}` : ''}
                             </div>
                             {job.original_message_text && (
                               <div className="text-[11px] bg-muted/30 rounded px-2 py-1 inline-block">
@@ -723,6 +871,32 @@ export default function PrintStudioPage() {
                             >
                               <Printer className="size-3" /> Approve &amp; Print
                             </Button>
+                            {canEditAdmin &&
+                              job.payment_status !== 'paid' &&
+                              job.status !== 'printed' &&
+                              job.status !== 'cancelled' && (
+                                <>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => void handlePaymentDecision(job, 'approve_paid_and_queue')}
+                                    className="h-7 gap-1 text-[11px] border-emerald-500/50 text-emerald-400 hover:bg-emerald-500/10"
+                                  >
+                                    <CreditCard className="size-3" />
+                                    {job.payment_mode === 'cash' ? 'Collect Cash & Queue' : 'Verify Paid & Queue'}
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => void handlePaymentDecision(job, 'hold')}
+                                    className="h-7 text-[11px]"
+                                  >
+                                    Hold
+                                  </Button>
+                                </>
+                              )}
                             {(job.status === 'failed' || job.status === 'cancelled') && (
                               <Button
                                 type="button"

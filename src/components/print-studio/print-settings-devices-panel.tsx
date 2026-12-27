@@ -24,6 +24,7 @@ import {
   Plus,
   Wrench,
   Bot,
+  QrCode,
 } from 'lucide-react';
 import type {
   PrintCustomPaperPreset,
@@ -37,6 +38,7 @@ import {
   resolvePaperDimensionsMm,
   unitToMm,
 } from '@/lib/print-studio/constants';
+import { PortalPaymentSettingsPanel } from './portal-payment-settings-panel';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -57,7 +59,8 @@ type SettingsSubTab =
   | 'defaults_paper'
   | 'photo_presets'
   | 'image_quality'
-  | 'privacy_storage';
+  | 'privacy_storage'
+  | 'portal_payments';
 
 export function PrintSettingsDevicesPanel({
   canEdit,
@@ -454,6 +457,7 @@ export function PrintSettingsDevicesPanel({
           { id: 'photo_presets', label: 'D. Passport & Visa Presets', icon: Camera },
           { id: 'image_quality', label: 'E. Image & Print Quality', icon: Sparkles },
           { id: 'privacy_storage', label: 'F. File Privacy & Storage', icon: Lock },
+          { id: 'portal_payments', label: 'G. Upload Portal & Payments', icon: QrCode },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = subTab === tab.id;
@@ -1488,7 +1492,7 @@ export function PrintSettingsDevicesPanel({
               <div>
                 <div className="font-medium">Require Final Admin Approval</div>
                 <div className="text-[11px] text-muted-foreground">
-                  Blocks unattended physical printing even after a customer confirms on WhatsApp.
+                  Blocks unattended physical printing unless an admin approves (or verified paid auto-queue is enabled).
                 </div>
               </div>
               <Switch
@@ -1504,6 +1508,9 @@ export function PrintSettingsDevicesPanel({
           </div>
         </div>
       )}
+
+      {/* TAB G: CUSTOMER UPLOAD PORTAL, QR CODE & TWO-MODE PAYMENTS */}
+      {subTab === 'portal_payments' && <PortalPaymentSettingsPanel canEdit={canEdit} />}
     </div>
   );
 }
