@@ -1,0 +1,726 @@
+import sharp, { type OverlayOptions } from 'sharp';
+import { PDFDocument, PageSizes, StandardFonts, degrees, rgb } from 'pdf-lib';
+import {
+  calculatePhotoSheetLayout,
+  mmToPixels,
+  mmToPoints,
+  resolvePaperDimensionsMm,
+  type DocumentEditOperations,
+  type PassportEditOperations,
+  type PhotoSheetCalculation,
+  type PhotoSheetLayoutOptions,
+} from './constants';
+import type { PrintPassportPreset } from '@/types';
+
+export {
+  calculatePhotoSheetLayout,
+  resolvePaperDimensionsMm,
+  type DocumentEditOperations,
+  type PassportEditOperations,
+  type PhotoSheetCalculation,
+  type PhotoSheetLayoutOptions,
+};
+
+export interface FileInspectionResult {
+  detectedKind: 'document' | 'photo' | 'pdf' | 'unsupported';
+  pageCount: number;
+  width: number | null;
+  height: number | null;
+  qualityStatus: 'good' | 'needs_review' | 'poor_rejected';
+  qualityIssues: string[];
+  estimatedDpi: number | null;
+}
+
+/**
+ * Inspects an uploaded/downloaded buffer locally (zero API cost) to determine
+ * type, dimensions, PDF page count, and basic resolution/clarity warnings.
+ */
+export async function inspectPrintBuffer(
+  buffer: Buffer,
+  mimeType: string,
+  fileName: string,
+): Promise<FileInspectionResult> {
+  const cleanMime = mimeType.split(';')[0].trim().toLowerCase();
+  const issues: string[] = [];
+
+  if (cleanMime === 'application/pdf' || fileName.toLowerCase().endsWith('.pdf')) {
+    try {
+      const pdfDoc = await PDFDocument.load(buffer, { ignoreEncryption: false });
+      const pages = pdfDoc.getPageCount();
+      if (pages === 0) {
+        return {
+          detectedKind: 'pdf',
+          pageCount: 0,
+          width: null,
+          height: null,
+          qualityStatus: 'poor_rejected',
+          qualityIssues: ['PDF contains 0 pages.'],
+          estimatedDpi: null,
+        };
+      }
+      const first = pdfDoc.getPage(0).getSize();
+      return {
+        detectedKind: 'pdf',
+        pageCount: pages,
+        width: Math.round(first.width),
+        height: Math.round(first.height),
+        qualityStatus: 'good',
+        qualityIssues: [],
+        estimatedDpi: null,
+      };
+    } catch {
+      return {
+        detectedKind: 'pdf',
+        pageCount: 1,
+        width: null,
+        height: null,
+        qualityStatus: 'needs_review',
+        qualityIssues: ['PDF may be password-protected or damaged; manual review required.'],
+        estimatedDpi: null,
+      };
+    }
+  }
+
+  if (
+    cleanMime === 'image/jpeg' ||
+    cleanMime === 'image/png' ||
+    cleanMime === 'image/webp' ||
+    cleanMime === 'image/tiff'
+  ) {
+    try {
+      const meta = await sharp(buffer).metadata();
+      const w = meta.width ?? 0;
+      const h = meta.height ?? 0;
+      const stats = await sharp(buffer).stats();
+
+      const minDim = Math.min(w, h);
+      const maxDim = Math.max(w, h);
+
+      if (minDim < 220 || maxDim < 300) {
+        issues.push(`Low image resolution (${w}×${h}px) may look blurry when printed.`);
+      } else if (minDim < 500) {
+        issues.push(`Moderate resolution (${w}×${h}px) — review sharpness before final print.`);
+      }
+
+      // Check exposure / low variance (washed out or near-blank capture)
+      const meanStd =
+        stats.channels.reduce((acc, ch) => acc + ch.stdev, 0) /
+        Math.max(1, stats.channels.length);
+      if (meanStd < 12) {
+        issues.push('Very low visual contrast detected — document or photo may be faint or blank.');
+      }
+
+      // Heuristic: portrait/near-square full-color RGB photo without ultra-tall document ratio
+      const aspect = maxDim / Math.max(1, minDim);
+      const isDocumentLike = aspect > 1.32 && meanStd > 35 && w > 800;
+      const detectedKind: 'photo' | 'document' = isDocumentLike ? 'document' : 'photo';
+
+      const estimatedDpi = Math.round(minDim / 8.27); // relative to A4 short edge
+
+      const qualityStatus =
+        minDim < 220 || meanStd < 8
+          ? 'poor_rejected'
+          : issues.length > 0
+            ? 'needs_review'
+            : 'good';
+
+      return {
+        detectedKind,
+        pageCount: 1,
+        width: w || null,
+        height: h || null,
+        qualityStatus,
+        qualityIssues: issues,
+        estimatedDpi,
+      };
+    } catch {
+      return {
+        detectedKind: 'unsupported',
+        pageCount: 1,
+        width: null,
+        height: null,
+        qualityStatus: 'poor_rejected',
+        qualityIssues: ['Image could not be decoded.'],
+        estimatedDpi: null,
+      };
+    }
+  }
+
+  return {
+    detectedKind: 'unsupported',
+    pageCount: 0,
+    width: null,
+    height: null,
+    qualityStatus: 'poor_rejected',
+    qualityIssues: [`Unsupported file format for direct printing (${cleanMime || fileName}).`],
+    estimatedDpi: null,
+  };
+}
+
+/**
+ * Applies non-destructive local Sharp + PDF-lib document enhancement & resizing
+ * on an image or PDF and returns a ready buffer + page count.
+ */
+export async function processDocumentBuffer(
+  sourceBuffer: Buffer,
+  sourceMime: string,
+  ops: DocumentEditOperations,
+  ocrOverlayText?: string | null,
+): Promise<{ buffer: Buffer; mimeType: string; pageCount: number; width: number; height: number }> {
+  const isPdf = sourceMime.split(';')[0].trim().toLowerCase() === 'application/pdf';
+  const targetDims = resolvePaperDimensionsMm(
+    ops.targetPaperSize ?? 'A4',
+    ops.orientation ?? 'portrait',
+    ops.customWidthMm,
+    ops.customHeightMm,
+  );
+  const marginMm = Math.max(0, Math.min(40, Number(ops.marginMm ?? 5)));
+
+  if (isPdf) {
+    const srcPdf = await PDFDocument.load(sourceBuffer);
+    const outPdf = await PDFDocument.create();
+    const pages = await outPdf.copyPages(srcPdf, srcPdf.getPageIndices());
+    const targetW = mmToPoints(targetDims.widthMm);
+    const targetH = mmToPoints(targetDims.heightMm);
+    const marginPt = mmToPoints(marginMm);
+
+    for (const p of pages) {
+      if (ops.rotate) {
+        p.setRotation(degrees((p.getRotation().angle + ops.rotate) % 360));
+      }
+      if (ops.targetPaperSize && ops.scaleMode === 'fit') {
+        const embedded = await outPdf.embedPage(p);
+        const newPage = outPdf.addPage([targetW, targetH]);
+        const availW = Math.max(36, targetW - marginPt * 2);
+        const availH = Math.max(36, targetH - marginPt * 2);
+        const scale = Math.min(availW / embedded.width, availH / embedded.height);
+        const drawW = embedded.width * scale;
+        const drawH = embedded.height * scale;
+        newPage.drawPage(embedded, {
+          x: (targetW - drawW) / 2,
+          y: (targetH - drawH) / 2,
+          width: drawW,
+          height: drawH,
+        });
+      } else {
+        outPdf.addPage(p);
+      }
+    }
+
+    if (ocrOverlayText?.trim()) {
+      await appendSearchableOcrLayer(outPdf, ocrOverlayText.trim());
+    }
+
+    const bytes = await outPdf.save();
+    return {
+      buffer: Buffer.from(bytes),
+      mimeType: 'application/pdf',
+      pageCount: outPdf.getPageCount(),
+      width: Math.round(targetW),
+      height: Math.round(targetH),
+    };
+  }
+
+  // Image processing pipeline via Sharp
+  let pipeline = sharp(sourceBuffer).rotate(); // auto-EXIF orientation first
+
+  const rawMeta = await pipeline.metadata();
+  const baseW = rawMeta.width ?? 1000;
+  const baseH = rawMeta.height ?? 1400;
+
+  if (ops.crop) {
+    const left = Math.max(0, Math.round((ops.crop.leftPct / 100) * baseW));
+    const top = Math.max(0, Math.round((ops.crop.topPct / 100) * baseH));
+    const width = Math.max(20, Math.min(baseW - left, Math.round((ops.crop.widthPct / 100) * baseW)));
+    const height = Math.max(20, Math.min(baseH - top, Math.round((ops.crop.heightPct / 100) * baseH)));
+    pipeline = pipeline.extract({ left, top, width, height });
+  }
+
+  if (ops.trimBorders) {
+    pipeline = pipeline.trim({ threshold: 18 });
+  }
+
+  if (ops.rotate) {
+    pipeline = pipeline.rotate(ops.rotate);
+  }
+  if (ops.straightenDeg && Math.abs(ops.straightenDeg) > 0.1) {
+    pipeline = pipeline.rotate(ops.straightenDeg, { background: '#ffffff' });
+  }
+
+  if (ops.denoise) {
+    pipeline = pipeline.median(3);
+  }
+
+  const brightness = Math.max(0.4, Math.min(2.2, Number(ops.brightness ?? 1)));
+  if (Math.abs(brightness - 1) > 0.01) {
+    pipeline = pipeline.modulate({ brightness });
+  }
+
+  const contrast = Math.max(0.4, Math.min(2.2, Number(ops.contrast ?? 1)));
+  if (Math.abs(contrast - 1) > 0.01) {
+    const intercept = 128 * (1 - contrast);
+    pipeline = pipeline.linear(contrast, intercept);
+  }
+
+  if (ops.sharpness && ops.sharpness > 0.1) {
+    pipeline = pipeline.sharpen({ sigma: Math.min(3, ops.sharpness) });
+  }
+
+  if (ops.colorMode === 'grayscale') {
+    pipeline = pipeline.grayscale();
+  } else if (ops.colorMode === 'bw') {
+    pipeline = pipeline.grayscale().threshold(ops.bwThreshold ?? 145);
+  }
+
+  const format = ops.outputFormat ?? 'pdf';
+  if (format === 'jpeg' || format === 'png') {
+    const rendered =
+      format === 'png'
+        ? await pipeline.png().toBuffer({ resolveWithObject: true })
+        : await pipeline.jpeg({ quality: 94 }).toBuffer({ resolveWithObject: true });
+
+    return {
+      buffer: rendered.data,
+      mimeType: format === 'png' ? 'image/png' : 'image/jpeg',
+      pageCount: 1,
+      width: rendered.info.width,
+      height: rendered.info.height,
+    };
+  }
+
+  // Output high-resolution PDF placed accurately onto the selected paper size
+  const pngOut = await pipeline.png().toBuffer({ resolveWithObject: true });
+  const pdfDoc = await PDFDocument.create();
+  const pageW = mmToPoints(targetDims.widthMm);
+  const pageH = mmToPoints(targetDims.heightMm);
+  const marginPt = mmToPoints(marginMm);
+  const page = pdfDoc.addPage([pageW, pageH]);
+  const embedded = await pdfDoc.embedPng(pngOut.data);
+
+  const availW = Math.max(36, pageW - marginPt * 2);
+  const availH = Math.max(36, pageH - marginPt * 2);
+
+  let drawW = embedded.width;
+  let drawH = embedded.height;
+  if (ops.scaleMode !== 'actual') {
+    const scale = Math.min(availW / embedded.width, availH / embedded.height);
+    drawW = embedded.width * scale;
+    drawH = embedded.height * scale;
+  } else {
+    // 300 DPI -> 72 pt/in
+    drawW = (embedded.width / 300) * 72;
+    drawH = (embedded.height / 300) * 72;
+  }
+
+  page.drawImage(embedded, {
+    x: (pageW - drawW) / 2,
+    y: (pageH - drawH) / 2,
+    width: drawW,
+    height: drawH,
+  });
+
+  if (ocrOverlayText?.trim()) {
+    await appendSearchableOcrLayer(pdfDoc, ocrOverlayText.trim());
+  }
+
+  const pdfBytes = await pdfDoc.save();
+  return {
+    buffer: Buffer.from(pdfBytes),
+    mimeType: 'application/pdf',
+    pageCount: 1,
+    width: pngOut.info.width,
+    height: pngOut.info.height,
+  };
+}
+
+/**
+ * Adds an invisible searchable OCR text layer onto page 0 (for ASCII searchable PDFs)
+ * and stores full Unicode Bengali + English OCR inside PDF Keywords/Subject metadata
+ * so searching never corrupts visual appearance.
+ */
+async function appendSearchableOcrLayer(pdfDoc: PDFDocument, ocrText: string) {
+  pdfDoc.setSubject('OCR Searchable Document');
+  pdfDoc.setKeywords([ocrText.slice(0, 1500)]);
+
+  const asciiClean = ocrText
+    .replace(/[^\x20-\x7E\n]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!asciiClean || pdfDoc.getPageCount() === 0) return;
+
+  const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const firstPage = pdfDoc.getPage(0);
+  firstPage.drawText(asciiClean.slice(0, 2000), {
+    x: 12,
+    y: 12,
+    size: 1,
+    font,
+    color: rgb(1, 1, 1),
+    opacity: 0.01,
+  });
+}
+
+/**
+ * PDF multi-page organizer: reorder, duplicate, delete, rotate specific pages, insert blank pages.
+ */
+export async function manipulatePdfPages(
+  sourceBuffer: Buffer,
+  instructions: Array<
+    | { type: 'page'; sourceIndex: number; rotateDeg?: number }
+    | { type: 'blank' }
+  >,
+): Promise<{ buffer: Buffer; pageCount: number }> {
+  const src = await PDFDocument.load(sourceBuffer);
+  const out = await PDFDocument.create();
+  const total = src.getPageCount();
+  const refDim: [number, number] =
+    total > 0
+      ? [src.getPage(0).getSize().width, src.getPage(0).getSize().height]
+      : PageSizes.A4;
+
+  for (const item of instructions) {
+    if (item.type === 'blank') {
+      out.addPage(refDim);
+      continue;
+    }
+    if (item.sourceIndex < 0 || item.sourceIndex >= total) continue;
+    const [copied] = await out.copyPages(src, [item.sourceIndex]);
+    if (item.rotateDeg && item.rotateDeg !== 0) {
+      copied.setRotation(degrees((copied.getRotation().angle + item.rotateDeg) % 360));
+    }
+    out.addPage(copied);
+  }
+
+  if (out.getPageCount() === 0) {
+    out.addPage(refDim);
+  }
+
+  const bytes = await out.save();
+  return { buffer: Buffer.from(bytes), pageCount: out.getPageCount() };
+}
+
+/**
+ * Combines multiple PDF/Image buffers into a single print-ready PDF.
+ */
+export async function combineBuffersToPdf(
+  items: Array<{ buffer: Buffer; mimeType: string }>,
+): Promise<{ buffer: Buffer; pageCount: number }> {
+  const out = await PDFDocument.create();
+
+  for (const item of items) {
+    const cleanMime = item.mimeType.split(';')[0].trim().toLowerCase();
+    if (cleanMime === 'application/pdf') {
+      const src = await PDFDocument.load(item.buffer);
+      const copied = await out.copyPages(src, src.getPageIndices());
+      for (const p of copied) out.addPage(p);
+    } else {
+      const pngBuf = await sharp(item.buffer).rotate().png().toBuffer();
+      const embedded = await out.embedPng(pngBuf);
+      const page = out.addPage(PageSizes.A4);
+      const [pw, ph] = PageSizes.A4;
+      const margin = 18;
+      const scale = Math.min((pw - margin * 2) / embedded.width, (ph - margin * 2) / embedded.height);
+      const dw = embedded.width * scale;
+      const dh = embedded.height * scale;
+      page.drawImage(embedded, {
+        x: (pw - dw) / 2,
+        y: (ph - dh) / 2,
+        width: dw,
+        height: dh,
+      });
+    }
+  }
+
+  const bytes = await out.save();
+  return { buffer: Buffer.from(bytes), pageCount: out.getPageCount() };
+}
+
+/**
+ * Splits a multi-page PDF into separate 1-page PDFs (or custom ranges).
+ */
+export async function splitPdfToSinglePages(
+  sourceBuffer: Buffer,
+): Promise<Array<{ pageNumber: number; buffer: Buffer }>> {
+  const src = await PDFDocument.load(sourceBuffer);
+  const count = src.getPageCount();
+  const outputs: Array<{ pageNumber: number; buffer: Buffer }> = [];
+
+  for (let i = 0; i < count; i++) {
+    const part = await PDFDocument.create();
+    const [p] = await part.copyPages(src, [i]);
+    part.addPage(p);
+    const bytes = await part.save();
+    outputs.push({ pageNumber: i + 1, buffer: Buffer.from(bytes) });
+  }
+
+  return outputs;
+}
+
+function parseHexRgb(hex: string): { r: number; g: number; b: number } {
+  const clean = hex.replace('#', '').trim();
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return { r: 255, g: 255, b: 255 };
+  return {
+    r: parseInt(clean.slice(0, 2), 16),
+    g: parseInt(clean.slice(2, 4), 16),
+    b: parseInt(clean.slice(4, 6), 16),
+  };
+}
+
+/**
+ * Edits a customer portrait into a clean cropped passport photo at 300 DPI.
+ * STRICT IDENTITY GUARANTEE: Only applies crop, rotation, exposure/white-balance,
+ * sharpness, and optional perimeter backdrop flood-fill — NEVER regenerates faces.
+ */
+export async function renderPassportSinglePhoto(
+  sourceBuffer: Buffer,
+  ops: PassportEditOperations,
+): Promise<{ buffer: Buffer; width: number; height: number }> {
+  const base = sharp(sourceBuffer).rotate();
+  const meta = await base.metadata();
+  const srcW = meta.width ?? 800;
+  const srcH = meta.height ?? 1000;
+
+  const left = Math.max(0, Math.round((ops.crop.leftPct / 100) * srcW));
+  const top = Math.max(0, Math.round((ops.crop.topPct / 100) * srcH));
+  const width = Math.max(40, Math.min(srcW - left, Math.round((ops.crop.widthPct / 100) * srcW)));
+  const height = Math.max(40, Math.min(srcH - top, Math.round((ops.crop.heightPct / 100) * srcH)));
+
+  let work = base.extract({ left, top, width, height });
+
+  if (ops.rotate && Math.abs(ops.rotate) > 0.1) {
+    work = work.rotate(ops.rotate, { background: '#ffffff' });
+  }
+
+  const brightness = Math.max(0.5, Math.min(1.8, Number(ops.brightness ?? 1)));
+  const saturation = Math.max(0.5, Math.min(1.6, Number(ops.saturation ?? 1)));
+  if (Math.abs(brightness - 1) > 0.01 || Math.abs(saturation - 1) > 0.01) {
+    work = work.modulate({ brightness, saturation });
+  }
+
+  const contrast = Math.max(0.5, Math.min(1.8, Number(ops.contrast ?? 1)));
+  if (Math.abs(contrast - 1) > 0.01) {
+    work = work.linear(contrast, 128 * (1 - contrast));
+  }
+
+  if (ops.sharpness && ops.sharpness > 0.1) {
+    work = work.sharpen({ sigma: Math.min(2.5, ops.sharpness) });
+  }
+
+  const targetW = mmToPixels(ops.preset.width_mm, 300);
+  const targetH = mmToPixels(ops.preset.height_mm, 300);
+
+  work = work.resize(targetW, targetH, {
+    fit: 'cover',
+    position: 'attention',
+  });
+
+  // Optional non-destructive corner-seeded backdrop replacement (strictly keeps center face region untouched)
+  if (ops.backgroundColor && ops.backgroundColor !== 'original') {
+    const raw = await work.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const data = Buffer.from(raw.data);
+    const w = raw.info.width;
+    const h = raw.info.height;
+    const tol = Math.max(12, Math.min(75, Number(ops.backgroundTolerance ?? 32)));
+    const target = parseHexRgb(ops.backgroundColor);
+
+    // Sample corner backdrop mean RGB (top-left & top-right strips)
+    const samplePts = [
+      [2, 2],
+      [Math.max(2, w - 3), 2],
+      [2, Math.min(h - 3, Math.round(h * 0.15))],
+      [Math.max(2, w - 3), Math.min(h - 3, Math.round(h * 0.15))],
+    ];
+    let sr = 0,
+      sg = 0,
+      sb = 0;
+    for (const [sx, sy] of samplePts) {
+      const idx = (sy * w + sx) * 4;
+      sr += data[idx];
+      sg += data[idx + 1];
+      sb += data[idx + 2];
+    }
+    sr /= samplePts.length;
+    sg /= samplePts.length;
+    sb /= samplePts.length;
+
+    // BFS flood-fill ONLY from outer edges (top/left/right borders) so inner facial/clothing pixels are protected
+    const visited = new Uint8Array(w * h);
+    const queue: number[] = [];
+
+    const trySeed = (x: number, y: number) => {
+      const p = y * w + x;
+      if (visited[p]) return;
+      const idx = p * 4;
+      const dist = Math.hypot(data[idx] - sr, data[idx + 1] - sg, data[idx + 2] - sb);
+      if (dist <= tol * 1.65) {
+        visited[p] = 1;
+        queue.push(p);
+      }
+    };
+
+    for (let x = 0; x < w; x++) {
+      trySeed(x, 0);
+    }
+    for (let y = 0; y < Math.round(h * 0.65); y++) {
+      trySeed(0, y);
+      trySeed(w - 1, y);
+    }
+
+    let head = 0;
+    while (head < queue.length) {
+      const p = queue[head++];
+      const x = p % w;
+      const y = (p - x) / w;
+      const idx = p * 4;
+      data[idx] = target.r;
+      data[idx + 1] = target.g;
+      data[idx + 2] = target.b;
+
+      const neighbors = [
+        [x + 1, y],
+        [x - 1, y],
+        [x, y + 1],
+        [x, y - 1],
+      ];
+      for (const [nx, ny] of neighbors) {
+        if (nx < 0 || nx >= w || ny < 0 || ny >= Math.round(h * 0.85)) continue;
+        // Protect core center face ellipse from aggressive flood fill
+        const dxNorm = (nx - w * 0.5) / (w * 0.28);
+        const dyNorm = (ny - h * 0.44) / (h * 0.28);
+        if (dxNorm * dxNorm + dyNorm * dyNorm < 1) continue;
+
+        const np = ny * w + nx;
+        if (visited[np]) continue;
+        const nIdx = np * 4;
+        const dist = Math.hypot(data[nIdx] - sr, data[nIdx + 1] - sg, data[nIdx + 2] - sb);
+        if (dist <= tol * 1.55) {
+          visited[np] = 1;
+          queue.push(np);
+        }
+      }
+    }
+
+    work = sharp(data, { raw: { width: w, height: h, channels: 4 } });
+  }
+
+  // Apply gentle white balance tint if requested
+  if (ops.warmth && Math.abs(ops.warmth) > 0.5) {
+    const shift = Math.round(ops.warmth);
+    work = work.recomb([
+      [1 + shift * 0.004, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1 - shift * 0.004],
+    ]);
+  }
+
+  const jpgBuf = await work.jpeg({ quality: 96 }).toBuffer({ resolveWithObject: true });
+  return {
+    buffer: jpgBuf.data,
+    width: jpgBuf.info.width,
+    height: jpgBuf.info.height,
+  };
+}
+
+/**
+ * Generates a print-ready high-resolution JPG AND PDF passport photo sheet
+ * respecting exact physical dimensions, spacing, margins, and cutting guides.
+ */
+export async function buildPassportPrintSheet(
+  singlePhotoJpg: Buffer,
+  preset: Pick<PrintPassportPreset, 'width_mm' | 'height_mm'>,
+  sheet: PhotoSheetLayoutOptions,
+): Promise<{
+  pdfBuffer: Buffer;
+  jpgBuffer: Buffer;
+  layout: PhotoSheetCalculation;
+}> {
+  const layout = calculatePhotoSheetLayout(preset, sheet);
+  const pdfDoc = await PDFDocument.create();
+  const sheetWpt = mmToPoints(layout.sheetWidthMm);
+  const sheetHpt = mmToPoints(layout.sheetHeightMm);
+  const photoWpt = mmToPoints(layout.photoWidthMm);
+  const photoHpt = mmToPoints(layout.photoHeightMm);
+  const marginPt = mmToPoints(layout.marginMm);
+  const spacingPt = mmToPoints(layout.spacingMm);
+
+  const page = pdfDoc.addPage([sheetWpt, sheetHpt]);
+  const embedded = await pdfDoc.embedJpg(singlePhotoJpg);
+
+  const totalGridW =
+    layout.cols * photoWpt + Math.max(0, layout.cols - 1) * spacingPt;
+  const startX = Math.max(marginPt, (sheetWpt - totalGridW) / 2);
+
+  // Sharp composite inputs for 300 DPI JPG sheet
+  const sheetWpx = mmToPixels(layout.sheetWidthMm, 300);
+  const sheetHpx = mmToPixels(layout.sheetHeightMm, 300);
+  const photoWpx = mmToPixels(layout.photoWidthMm, 300);
+  const photoHpx = mmToPixels(layout.photoHeightMm, 300);
+  const spacingPx = mmToPixels(layout.spacingMm, 300);
+  const startXpx = Math.max(
+    mmToPixels(layout.marginMm, 300),
+    Math.round((sheetWpx - (layout.cols * photoWpx + Math.max(0, layout.cols - 1) * spacingPx)) / 2),
+  );
+  const marginTopPx = mmToPixels(layout.marginMm, 300);
+
+  const resizedTile = await sharp(singlePhotoJpg)
+    .resize(photoWpx, photoHpx, { fit: 'cover' })
+    .jpeg({ quality: 96 })
+    .toBuffer();
+
+  const compositeInputs: OverlayOptions[] = [];
+
+  for (let i = 0; i < layout.placedCount; i++) {
+    const col = i % layout.cols;
+    const row = Math.floor(i / layout.cols);
+
+    const xPt = startX + col * (photoWpt + spacingPt);
+    const yPt = sheetHpt - marginPt - (row + 1) * photoHpt - row * spacingPt;
+
+    page.drawImage(embedded, {
+      x: xPt,
+      y: yPt,
+      width: photoWpt,
+      height: photoHpt,
+    });
+
+    if (sheet.cutGuides) {
+      page.drawRectangle({
+        x: xPt,
+        y: yPt,
+        width: photoWpt,
+        height: photoHpt,
+        borderColor: rgb(0.55, 0.55, 0.55),
+        borderWidth: 0.6,
+      });
+    }
+
+    const leftPx = startXpx + col * (photoWpx + spacingPx);
+    const topPx = marginTopPx + row * (photoHpx + spacingPx);
+    if (leftPx + photoWpx <= sheetWpx && topPx + photoHpx <= sheetHpx) {
+      compositeInputs.push({
+        input: resizedTile,
+        left: leftPx,
+        top: topPx,
+      });
+    }
+  }
+
+  const pdfBytes = await pdfDoc.save();
+  const jpgBuffer = await sharp({
+    create: {
+      width: sheetWpx,
+      height: sheetHpx,
+      channels: 3,
+      background: { r: 255, g: 255, b: 255 },
+    },
+  })
+    .composite(compositeInputs)
+    .jpeg({ quality: 95 })
+    .toBuffer();
+
+  return {
+    pdfBuffer: Buffer.from(pdfBytes),
+    jpgBuffer,
+    layout,
+  };
+}

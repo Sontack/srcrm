@@ -10,6 +10,7 @@ import {
   findAndPlanDueScheduledBroadcasts,
   runPlannedScheduledBroadcasts,
 } from '@/lib/whatsapp/broadcast-management'
+import { runPrintRetentionCleanup } from '@/lib/print-studio/storage-helper'
 
 function secretsMatch(supplied: string, expected: string): boolean {
   const a = Buffer.from(supplied)
@@ -48,7 +49,7 @@ export async function GET(request: Request) {
   }
 
   const admin = supabaseAdmin()
-  const [takeoverTimeoutResult, autoHideResult, scheduledResult] =
+  const [takeoverTimeoutResult, autoHideResult, scheduledResult, retentionResult] =
     await Promise.all([
       expireHumanTakeoverIfTimedOut(admin),
       runAutoHideInactiveSweep(
@@ -57,6 +58,7 @@ export async function GET(request: Request) {
         DEFAULT_INACTIVE_HIDE_DAYS,
       ),
       findAndPlanDueScheduledBroadcasts(admin),
+      runPrintRetentionCleanup(admin, null).catch(() => ({ deletedFiles: 0, purgedJobs: 0 })),
     ])
 
   if (scheduledResult.claimedPlans.length > 0) {
@@ -74,6 +76,7 @@ export async function GET(request: Request) {
       (p) => p.broadcastId,
     ),
     scheduledBroadcastErrors: scheduledResult.skippedErrors,
+    printStudioRetentionCleaned: retentionResult,
     ...autoHideResult,
   })
 }

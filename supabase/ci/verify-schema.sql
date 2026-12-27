@@ -224,6 +224,19 @@ BEGIN
     RAISE EXCEPTION 'AI service catalog / reply templates / audit history tables missing — migration 073 did not apply';
   END IF;
 
+  IF to_regclass('public.print_jobs') IS NULL
+     OR to_regclass('public.print_job_files') IS NULL
+     OR to_regclass('public.print_job_versions') IS NULL
+     OR to_regclass('public.print_settings') IS NULL
+     OR to_regclass('public.print_devices') IS NULL
+     OR to_regclass('public.print_queue') IS NULL
+     OR to_regclass('public.print_history') IS NULL
+     OR to_regclass('public.print_agent_configs') IS NULL
+     OR to_regclass('public.print_agent_usage') IS NULL
+     OR to_regclass('public.print_job_events') IS NULL THEN
+    RAISE EXCEPTION 'AI Print & Photo Studio tables missing — migration 074 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

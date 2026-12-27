@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   LogOut,
   MessageSquare,
+  Printer,
   Radio,
   Settings,
   Shield,
@@ -98,6 +99,7 @@ const navItems: NavItem[] = [
   { href: "/flows", labelKey: "flows", icon: Workflow, beta: true },
   { href: "/n8n", labelKey: "n8nWorkspace", icon: Webhook },
   { href: "/agents", labelKey: "aiAgents", icon: Bot },
+  { href: "/print-studio", labelKey: "printStudio", icon: Printer },
 ];
 
 const bottomNavItems = [

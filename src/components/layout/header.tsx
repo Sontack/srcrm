@@ -29,6 +29,7 @@ const pageTitles: Record<string, string> = {
   "/broadcasts": "broadcasts",
   "/automations": "automations",
   "/n8n": "n8nWorkspace",
+  "/print-studio": "printStudio",
   "/settings": "settings",
 };
 

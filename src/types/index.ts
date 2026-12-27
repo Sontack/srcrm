@@ -1087,3 +1087,243 @@ export interface AiKnowledgeAuditRecord {
   admin_name?: string | null;
   created_at: string;
 }
+
+// ------------------------------------------------------------
+// AI Print & Photo Studio Types
+// ------------------------------------------------------------
+
+export type PrintJobStatus =
+  | 'received'
+  | 'waiting_customer_confirmation'
+  | 'confirmed'
+  | 'downloading'
+  | 'processing'
+  | 'needs_manual_review'
+  | 'ready_to_print'
+  | 'waiting_admin_approval'
+  | 'printing'
+  | 'printed'
+  | 'failed'
+  | 'cancelled';
+
+export type PrintJobType = 'document' | 'passport_photo' | 'photo' | 'unsupported';
+
+export type PrintAgentRole =
+  | 'document_processing'
+  | 'ocr_recognition'
+  | 'image_enhancement'
+  | 'passport_photo'
+  | 'quality_check';
+
+export interface PrintPassportPreset {
+  id: string;
+  name: string;
+  width_mm: number;
+  height_mm: number;
+  unit: 'mm' | 'cm' | 'in';
+  description?: string;
+}
+
+export interface PrintDiscoveredPrinter {
+  name: string;
+  driverName?: string;
+  portName?: string;
+  isDefault?: boolean;
+  isNetwork?: boolean;
+  status: 'online' | 'offline' | 'paper_error' | 'busy' | 'error' | 'unknown';
+  statusDetail?: string;
+  supportsColor?: boolean;
+  supportsDuplex?: boolean;
+  trays?: string[];
+}
+
+export interface PrintDeviceRecord {
+  id: string;
+  account_id: string;
+  device_name: string;
+  hostname: string;
+  os_platform: string;
+  agent_version: string;
+  device_token_hint: string;
+  printers: PrintDiscoveredPrinter[];
+  default_printer_name: string;
+  status: 'online' | 'offline' | 'error';
+  last_heartbeat_at?: string | null;
+  last_error?: string | null;
+  is_enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PrintJobFileRecord {
+  id: string;
+  account_id: string;
+  print_job_id: string;
+  whatsapp_media_id?: string | null;
+  file_role: 'original' | 'working' | 'final_print_ready';
+  file_name: string;
+  mime_type: string;
+  file_size: number;
+  storage_bucket: string;
+  storage_path: string;
+  signed_url?: string | null;
+  sha256?: string | null;
+  page_count: number;
+  image_width?: number | null;
+  image_height?: number | null;
+  detected_kind: 'document' | 'photo' | 'pdf' | 'unsupported';
+  ocr_text?: string | null;
+  ocr_confidence?: number | null;
+  ocr_uncertain_areas: Array<{ area: string; text: string; reason: string }>;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface PrintJobVersionRecord {
+  id: string;
+  account_id: string;
+  print_job_id: string;
+  version_number: number;
+  version_label: string;
+  storage_path: string;
+  signed_url?: string | null;
+  mime_type: string;
+  page_count: number;
+  operations: Record<string, unknown>;
+  ocr_text?: string | null;
+  ocr_confidence?: number | null;
+  created_at: string;
+}
+
+export interface PrintSettingsRecord {
+  id?: string;
+  account_id: string;
+  print_job_id?: string | null;
+  printer_device_id?: string | null;
+  printer_name: string;
+  paper_size: 'A4' | 'A5' | 'A3' | 'Legal' | 'Letter' | '4x6' | '5x7' | 'custom';
+  custom_width_mm?: number | null;
+  custom_height_mm?: number | null;
+  paper_type: 'plain' | 'glossy' | 'matte' | 'photo' | 'cardstock';
+  orientation: 'portrait' | 'landscape';
+  color_mode: 'color' | 'grayscale' | 'bw';
+  copies: number;
+  page_range: string;
+  duplex_mode: 'single' | 'long_edge' | 'short_edge';
+  print_quality: 'draft' | 'normal' | 'high' | 'photo';
+  paper_tray: string;
+  scale_mode: 'fit' | 'actual' | 'custom';
+  scale_percent: number;
+  margin_top_mm: number;
+  margin_right_mm: number;
+  margin_bottom_mm: number;
+  margin_left_mm: number;
+  collate_copies: boolean;
+  retention_days: number;
+  passport_presets: PrintPassportPreset[];
+}
+
+export interface PrintJobRecord {
+  id: string;
+  account_id: string;
+  job_code: string;
+  conversation_id?: string | null;
+  contact_id?: string | null;
+  inbound_message_id?: string | null;
+  customer_name: string;
+  customer_phone: string;
+  original_message_text: string;
+  job_type: PrintJobType;
+  status: PrintJobStatus;
+  customer_confirmed_at?: string | null;
+  confirmation_prompt_sent_at?: string | null;
+  admin_approved_by?: string | null;
+  admin_approved_at?: string | null;
+  selected_device_id?: string | null;
+  selected_printer_name: string;
+  copies: number;
+  quality_status: 'pending' | 'good' | 'needs_review' | 'poor_rejected';
+  quality_issues: string[];
+  failure_reason?: string | null;
+  retention_expires_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  files?: PrintJobFileRecord[];
+  versions?: PrintJobVersionRecord[];
+  settings?: PrintSettingsRecord | null;
+}
+
+export interface PrintQueueRecord {
+  id: string;
+  account_id: string;
+  print_job_id: string;
+  print_device_id?: string | null;
+  target_printer_name: string;
+  status: 'queued' | 'paused' | 'dispatched' | 'spooling' | 'printing' | 'printed' | 'failed' | 'cancelled';
+  idempotency_key: string;
+  copies: number;
+  settings_snapshot: Partial<PrintSettingsRecord>;
+  file_storage_path: string;
+  attempts: number;
+  max_attempts: number;
+  last_error?: string | null;
+  dispatched_at?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  job?: PrintJobRecord | null;
+}
+
+export interface PrintHistoryRecord {
+  id: string;
+  account_id: string;
+  print_job_id?: string | null;
+  print_queue_id?: string | null;
+  print_device_id?: string | null;
+  printer_name: string;
+  customer_name: string;
+  customer_phone: string;
+  file_name: string;
+  job_type: string;
+  paper_size: string;
+  color_mode: string;
+  copies: number;
+  pages_printed: number;
+  outcome: 'printed' | 'failed' | 'cancelled';
+  failure_reason?: string | null;
+  printed_at: string;
+  created_at: string;
+}
+
+export interface PrintAgentConfigRecord {
+  id?: string;
+  account_id: string;
+  agent_role: PrintAgentRole;
+  provider: string;
+  model: string;
+  base_url?: string | null;
+  key_hint?: string | null;
+  has_api_key?: boolean;
+  is_enabled: boolean;
+  fallback_provider?: string | null;
+  fallback_model?: string | null;
+  fallback_base_url?: string | null;
+  last_tested_at?: string | null;
+  last_test_status?: string | null;
+  last_error?: string | null;
+}
+
+export interface PrintJobEventRecord {
+  id: string;
+  account_id: string;
+  print_job_id: string;
+  event_type: string;
+  actor_type: string;
+  actor_name: string;
+  from_status?: string | null;
+  to_status?: string | null;
+  message: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}

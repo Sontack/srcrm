@@ -23,6 +23,10 @@ import { readCappedBody } from '@/lib/whatsapp/webhook-body'
 import { resumeAwaitingReply, runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
+import {
+  handleCustomerPrintConfirmationReply,
+  handleInboundMediaForPrintStudio,
+} from '@/lib/print-studio/whatsapp-intake'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
 import { dispatchToN8n } from '@/lib/n8n/dispatch'
 import {
@@ -1024,11 +1028,54 @@ async function processMessage(
     )
   }
 
+  const isTextConfirmation =
+    contentType === 'text' && Boolean(inboundText.trim()) && !contentConsumed
+
+  // Intercept Print Studio media attachments (PDF, JPG, PNG, unsupported docs)
+  if (
+    !isEcho &&
+    (contentType === 'image' ||
+      contentType === 'document' ||
+      contentType === 'unsupported')
+  ) {
+    await handleInboundMediaForPrintStudio(supabaseAdmin(), {
+      accountId,
+      conversationId: conversation.id,
+      contactId: contactRecord.id,
+      configOwnerUserId,
+      customerName:
+        identityDisplayName(identity) || identity.phone || 'WhatsApp Customer',
+      customerPhone: identity.phone || identity.waUserId || '',
+      accessToken,
+      message,
+      contentType,
+    }).catch((err) =>
+      console.warn('[print-studio] inbound media intake skipped:', err),
+    )
+  }
+
+  // Handle customer YES/NO replies for pending Print Studio confirmation prompts
+  let consumedByPrintConfirmation = false
+  if (!isEcho && isTextConfirmation) {
+    const printReply = await handleCustomerPrintConfirmationReply(
+      supabaseAdmin(),
+      {
+        accountId,
+        conversationId: conversation.id,
+        contactId: contactRecord.id,
+        configOwnerUserId,
+        inboundText,
+      },
+    ).catch(() => ({ handled: false }))
+    consumedByPrintConfirmation = printReply.handled
+  }
+
   // AI auto-reply. Never fires on unsupported messages, deleted events,
-  // system notices, interactive taps, or consumed flows/automations.
+  // system notices, interactive taps, print confirmations, or consumed flows/automations.
   if (
     parsed.aiEligible &&
     !contentConsumed &&
+    !consumedByPrintConfirmation &&
     !interactiveReplyId &&
     inboundText.trim()
   ) {
