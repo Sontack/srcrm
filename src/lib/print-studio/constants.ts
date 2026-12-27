@@ -100,6 +100,21 @@ export const DEFAULT_PRINT_SETTINGS: Omit<PrintSettingsRecord, 'account_id'> = {
   collate_copies: true,
   retention_days: 7,
   passport_presets: DEFAULT_PASSPORT_PRESETS,
+  custom_paper_presets: [],
+  image_defaults: {
+    brightness: 1,
+    contrast: 1,
+    sharpness: 0.5,
+    backgroundCorrection: false,
+    targetDpi: 300,
+  },
+  privacy_settings: {
+    autoDeleteEnabled: true,
+    originalRetentionDays: 7,
+    processedRetentionDays: 3,
+    allowedDownloadRoles: ['owner', 'admin', 'agent'],
+    requireAdminApproval: true,
+  },
 };
 
 export const PRINT_AGENT_ROLE_META: Record<

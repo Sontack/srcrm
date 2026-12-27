@@ -39,14 +39,26 @@ export async function PATCH(request: Request) {
       .is('print_job_id', null)
       .maybeSingle();
 
+    const customW = body.custom_width_mm ? Number(body.custom_width_mm) : null;
+    const customH = body.custom_height_mm ? Number(body.custom_height_mm) : null;
+    if (
+      body.paper_size === 'custom' &&
+      (!customW || !customH || customW < 20 || customW > 1200 || customH < 20 || customH > 1200)
+    ) {
+      return NextResponse.json(
+        { error: 'Custom paper dimensions must be between 20 mm and 1200 mm.' },
+        { status: 400 },
+      );
+    }
+
     const payload = {
       account_id: accountId,
       print_job_id: null,
       printer_device_id: body.printer_device_id || null,
       printer_name: String(body.printer_name ?? ''),
       paper_size: String(body.paper_size ?? 'A4'),
-      custom_width_mm: body.custom_width_mm ? Number(body.custom_width_mm) : null,
-      custom_height_mm: body.custom_height_mm ? Number(body.custom_height_mm) : null,
+      custom_width_mm: customW,
+      custom_height_mm: customH,
       paper_type: String(body.paper_type ?? 'plain'),
       orientation: body.orientation === 'landscape' ? 'landscape' : 'portrait',
       color_mode:
@@ -71,15 +83,26 @@ export async function PATCH(request: Request) {
           ? body.scale_mode
           : 'fit',
       scale_percent: Math.max(10, Math.min(400, Number(body.scale_percent ?? 100))),
-      margin_top_mm: Number(body.margin_top_mm ?? 5),
-      margin_right_mm: Number(body.margin_right_mm ?? 5),
-      margin_bottom_mm: Number(body.margin_bottom_mm ?? 5),
-      margin_left_mm: Number(body.margin_left_mm ?? 5),
+      margin_top_mm: Math.max(0, Math.min(50, Number(body.margin_top_mm ?? 5))),
+      margin_right_mm: Math.max(0, Math.min(50, Number(body.margin_right_mm ?? 5))),
+      margin_bottom_mm: Math.max(0, Math.min(50, Number(body.margin_bottom_mm ?? 5))),
+      margin_left_mm: Math.max(0, Math.min(50, Number(body.margin_left_mm ?? 5))),
       collate_copies: body.collate_copies !== false,
       retention_days: Math.max(1, Math.min(365, Number(body.retention_days ?? 7))),
       passport_presets: Array.isArray(body.passport_presets)
         ? body.passport_presets
         : DEFAULT_PRINT_SETTINGS.passport_presets,
+      custom_paper_presets: Array.isArray(body.custom_paper_presets)
+        ? body.custom_paper_presets
+        : DEFAULT_PRINT_SETTINGS.custom_paper_presets,
+      image_defaults:
+        body.image_defaults && typeof body.image_defaults === 'object'
+          ? body.image_defaults
+          : DEFAULT_PRINT_SETTINGS.image_defaults,
+      privacy_settings:
+        body.privacy_settings && typeof body.privacy_settings === 'object'
+          ? body.privacy_settings
+          : DEFAULT_PRINT_SETTINGS.privacy_settings,
       updated_by: userId,
       updated_at: new Date().toISOString(),
     };

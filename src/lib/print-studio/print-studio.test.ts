@@ -1,3 +1,5 @@
+import { existsSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import sharp from 'sharp';
 import { PDFDocument } from 'pdf-lib';
@@ -148,7 +150,11 @@ describe('AI Print & Photo Studio Engines', () => {
     expect(sheet.jpgBuffer.length).toBeGreaterThan(1000);
   });
 
-  it('generates valid Windows Print Agent PowerShell worker and Startup installer', () => {
+  it('ships the compiled one-click Windows Print Agent installer binary and valid bundle metadata', () => {
+    const exePath = join(process.cwd(), 'public', 'downloads', 'SRCRM-Print-Agent-Setup.exe');
+    expect(existsSync(exePath)).toBe(true);
+    expect(statSync(exePath).size).toBeGreaterThan(20000);
+
     const ps1 = buildWindowsPrintAgentPs1({
       serverBaseUrl: 'https://srcrm-ten.vercel.app',
       deviceId: 'dev-123',

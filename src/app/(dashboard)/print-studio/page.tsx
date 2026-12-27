@@ -104,6 +104,7 @@ export default function PrintStudioPage() {
   const [section, setSection] = useState<StudioSection>('dashboard');
   const [jobs, setJobs] = useState<PrintJobRecord[]>([]);
   const [devices, setDevices] = useState<PrintDeviceRecord[]>([]);
+  const [latestAgentVersion, setLatestAgentVersion] = useState<string>('2.0.0');
   const [defaultSettings, setDefaultSettings] = useState<PrintSettingsRecord>({
     account_id: accountId ?? '',
     ...DEFAULT_PRINT_SETTINGS,
@@ -141,6 +142,7 @@ export default function PrintStudioPage() {
       if (jobsRes.ok) {
         setJobs(jobsJson.jobs ?? []);
         setDevices(jobsJson.devices ?? []);
+        if (jobsJson.latestAgentVersion) setLatestAgentVersion(jobsJson.latestAgentVersion);
         if (jobsJson.defaultSettings) setDefaultSettings(jobsJson.defaultSettings);
       }
       if (queueRes.ok) {
@@ -893,7 +895,9 @@ export default function PrintStudioPage() {
               canEdit={canEditAdmin}
               defaultSettings={defaultSettings}
               devices={devices}
+              latestAgentVersion={latestAgentVersion}
               onRefresh={() => loadAll()}
+              onOpenAiConfig={() => setSection('ai_config')}
             />
           )}
 

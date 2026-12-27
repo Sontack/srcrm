@@ -237,6 +237,13 @@ BEGIN
     RAISE EXCEPTION 'AI Print & Photo Studio tables missing — migration 074 did not apply';
   END IF;
 
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'print_settings' AND column_name = 'privacy_settings'
+  ) THEN
+    RAISE EXCEPTION 'print_settings extended columns missing — migration 075 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

@@ -5,6 +5,7 @@ import {
   DEFAULT_PRINT_SETTINGS,
   generateJobCode,
 } from '@/lib/print-studio/constants';
+import { WINDOWS_PRINT_AGENT_VERSION } from '@/lib/print-studio/windows-agent-bundle';
 import { inspectPrintBuffer } from '@/lib/print-studio/image-pdf-processor';
 import {
   createSignedPrintUrl,
@@ -90,9 +91,19 @@ export async function GET(request: Request) {
       j.files = filesByJob.get(j.id) ?? [];
     }
 
+    const now = Date.now();
+    const normalizedDevices = (devicesRes.data ?? []).map((d) => {
+      const hb = d.last_heartbeat_at ? new Date(String(d.last_heartbeat_at)).getTime() : 0;
+      return {
+        ...d,
+        status: hb > 0 && now - hb <= 120_000 && d.status === 'online' ? 'online' : 'offline',
+      };
+    });
+
     return NextResponse.json({
       jobs,
-      devices: devicesRes.data ?? [],
+      devices: normalizedDevices,
+      latestAgentVersion: WINDOWS_PRINT_AGENT_VERSION,
       defaultSettings: settingsRes.data ?? {
         account_id: accountId,
         ...DEFAULT_PRINT_SETTINGS,

@@ -45,3 +45,6 @@ next-env.d.ts
 
 # supabase
 supabase/.temp/
+
+# windows print agent intermediate build
+tools/windows-print-agent/build/

@@ -1195,6 +1195,30 @@ export interface PrintJobVersionRecord {
   created_at: string;
 }
 
+export interface PrintCustomPaperPreset {
+  id: string;
+  name: string;
+  width_mm: number;
+  height_mm: number;
+  unit: 'mm' | 'cm' | 'in';
+}
+
+export interface PrintImageQualityDefaults {
+  brightness: number;
+  contrast: number;
+  sharpness: number;
+  backgroundCorrection: boolean;
+  targetDpi: number;
+}
+
+export interface PrintPrivacySettings {
+  autoDeleteEnabled: boolean;
+  originalRetentionDays: number;
+  processedRetentionDays: number;
+  allowedDownloadRoles: Array<'owner' | 'admin' | 'agent' | 'viewer'>;
+  requireAdminApproval: boolean;
+}
+
 export interface PrintSettingsRecord {
   id?: string;
   account_id: string;
@@ -1221,6 +1245,9 @@ export interface PrintSettingsRecord {
   collate_copies: boolean;
   retention_days: number;
   passport_presets: PrintPassportPreset[];
+  custom_paper_presets?: PrintCustomPaperPreset[];
+  image_defaults?: PrintImageQualityDefaults;
+  privacy_settings?: PrintPrivacySettings;
 }
 
 export interface PrintJobRecord {

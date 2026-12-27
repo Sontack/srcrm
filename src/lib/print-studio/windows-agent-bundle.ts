@@ -4,7 +4,7 @@
  * (never exposes local computer or printer ports to the internet).
  */
 
-export const WINDOWS_PRINT_AGENT_VERSION = '1.0.0';
+export const WINDOWS_PRINT_AGENT_VERSION = '2.0.0';
 
 export function buildWindowsPrintAgentPs1(args: {
   serverBaseUrl: string;
