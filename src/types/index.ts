@@ -985,3 +985,105 @@ export interface QuickReply {
   created_at: string;
   updated_at: string;
 }
+
+// ============================================================
+// AI Service Documents, WhatsApp Reply Templates & KB Audit (migration 073)
+// ============================================================
+
+export interface ServiceDocumentItem {
+  id: string;
+  name_bn: string;
+  name_en: string;
+  note?: string;
+  needs_review?: boolean;
+  sort_order?: number;
+}
+
+export interface AiServiceRecord {
+  id: string;
+  account_id: string;
+  service_number: number | null;
+  name_bn: string;
+  name_en: string;
+  slug: string;
+  category: string;
+  short_description: string;
+  mandatory_documents: ServiceDocumentItem[];
+  additional_documents: ServiceDocumentItem[];
+  special_instructions: string;
+  eligibility: string;
+  application_process: string;
+  official_url: string;
+  estimated_time: string;
+  service_price: string;
+  info_source: string;
+  last_verified_at: string | null;
+  needs_review: boolean;
+  is_enabled: boolean;
+  is_archived: boolean;
+  sort_order: number;
+  version: number;
+  created_by?: string | null;
+  updated_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AiReplyFormattingConfig {
+  headingEmoji?: string;
+  headingTextBn?: string;
+  headingTextEn?: string;
+  mandatoryHeadingBn?: string;
+  mandatoryHeadingEn?: string;
+  mandatorySymbol?: string;
+  additionalHeadingBn?: string;
+  additionalHeadingEn?: string;
+  additionalSymbol?: string;
+  numberingFormat?: '01.' | '1.' | '1)' | 'none';
+  lineSpacing?: 'compact' | 'normal' | 'relaxed';
+  footerShopName?: string;
+  footerPhone?: string;
+  specialNotePrefix?: string;
+}
+
+export interface AiReplyTemplateRecord {
+  id: string;
+  account_id: string;
+  template_key: string;
+  name: string;
+  description: string;
+  category: string;
+  language: 'bn' | 'en' | 'bilingual';
+  body_bn: string;
+  body_en: string;
+  formatting_config: AiReplyFormattingConfig;
+  is_enabled: boolean;
+  is_default: boolean;
+  sort_order: number;
+  version: number;
+  previous_body_bn?: string | null;
+  previous_body_en?: string | null;
+  previous_formatting_config?: AiReplyFormattingConfig | null;
+  updated_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AiKnowledgeAuditRecord {
+  id: string;
+  account_id: string;
+  entity_type: 'service_document' | 'reply_template' | 'knowledge_doc';
+  entity_id: string;
+  entity_name: string;
+  changed_field: string;
+  previous_value: unknown;
+  new_value: unknown;
+  previous_snapshot?: Record<string, unknown> | null;
+  new_snapshot?: Record<string, unknown> | null;
+  change_source: 'manual_edit' | 'ai_teaching' | 'rollback' | 'seed';
+  approval_status: 'pending' | 'approved' | 'rejected' | 'rolled_back';
+  teaching_instruction?: string | null;
+  admin_user_id?: string | null;
+  admin_name?: string | null;
+  created_at: string;
+}

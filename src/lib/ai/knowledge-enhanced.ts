@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AiConfig } from './types'
 import { retrieveKnowledge } from './knowledge'
+import { buildLiveServiceCatalogExcerpts } from './service-documents-store'
 
 export interface KnowledgeRetrievalResult {
   excerpts: string[]
@@ -18,10 +19,12 @@ interface ActiveKbDoc {
 
 /**
  * Enhanced Knowledge Base retrieval used by the Skill Execution Engine.
+ * - Prepends live DB-managed Service Documents & WhatsApp Reply Templates
+ *   from `ai_service_catalog` + `ai_reply_templates` as single source of truth.
  * - Excludes internal `_ai_skill*` storage records and `discontinued` documents.
  * - For compact knowledge bases (<= 30 active chunks), returns ALL active
  *   chunks grouped contiguously by document & chunk_index so complete service
- *   lists (e.g. items 01–59), rules, documents, and owner info are 100% intact.
+ *   lists, rules, documents, and owner info are 100% intact.
  * - Falls back cleanly to `retrieveKnowledge()` for larger KBs or mocked clients.
  */
 export async function retrieveKnowledgeWithDetails(
@@ -29,11 +32,33 @@ export async function retrieveKnowledgeWithDetails(
   accountId: string,
   config: Pick<AiConfig, 'embeddingsApiKey'>,
   queryText: string,
-  opts: { k?: number } = {},
+  opts: { k?: number; activeServiceHint?: string | null } = {},
 ): Promise<KnowledgeRetrievalResult> {
   const k = opts.k ?? 24
   const query = queryText.trim()
   if (!query || k <= 0) return { excerpts: [], documentTitles: [] }
+
+  let liveCatalog: KnowledgeRetrievalResult = { excerpts: [], documentTitles: [] }
+  try {
+    liveCatalog = await buildLiveServiceCatalogExcerpts(
+      db,
+      accountId,
+      query,
+      opts.activeServiceHint,
+    )
+  } catch (err) {
+    console.warn('[ai knowledge] live service catalog lookup skipped:', err)
+  }
+
+  const mergeWithLiveCatalog = (
+    excerpts: string[],
+    documentTitles: string[],
+  ): KnowledgeRetrievalResult => ({
+    excerpts: [...liveCatalog.excerpts, ...excerpts],
+    documentTitles: Array.from(
+      new Set([...liveCatalog.documentTitles, ...documentTitles]),
+    ),
+  })
 
   try {
     const docQuery = db
@@ -90,19 +115,19 @@ export async function retrieveKnowledgeWithDetails(
           }
 
           if (groupedExcerpts.length > 0) {
-            return { excerpts: groupedExcerpts, documentTitles: usedTitles }
+            return mergeWithLiveCatalog(groupedExcerpts, usedTitles)
           }
         }
 
         // Direct document fallback if chunks haven't been created yet for a compact KB
         if (allActiveChunks.length === 0 && docs.length <= 15) {
-          return {
-            excerpts: docs.map(
+          return mergeWithLiveCatalog(
+            docs.map(
               (doc) =>
                 `[${doc.title} | Category: ${doc.category || 'general'}]\n${doc.content.trim()}`,
             ),
-            documentTitles: docs.map((d) => d.title),
-          }
+            docs.map((d) => d.title),
+          )
         }
       }
     }
@@ -111,8 +136,8 @@ export async function retrieveKnowledgeWithDetails(
   }
 
   const excerpts = await retrieveKnowledge(db, accountId, config, query, k)
-  return {
+  return mergeWithLiveCatalog(
     excerpts,
-    documentTitles: excerpts.length > 0 ? ['Knowledge Base Match'] : [],
-  }
+    excerpts.length > 0 ? ['Knowledge Base Match'] : [],
+  )
 }

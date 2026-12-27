@@ -436,6 +436,12 @@ export function analyzeConversationTurn(
   const contextualEntity = extractContextualEntity(customerMessage)
   const isServiceNumber = isStandaloneServiceNumber(customerMessage, lastAssistantMessage)
 
+  const isStatusCheckQuery =
+    /(?:স্ট্যাটাস|অবস্থা\s*(?:কী|কি|জানতে|চেক)|কতদূর\s*হল|হয়েছে\s*কিনা|status\s*check|check\s*status|application\s*status|track\s*(?:application|request|status))/i.test(
+      customerMessage,
+    ) &&
+    !/নতুন\s*(?:করে\s*)?(?:আবেদন|করব|করতে\s*চাই)|\bapply\s*new\b/i.test(customerMessage)
+
   const asksPrice =
     /(?:^|[\s,।?!])(দাম|কত|খরচ|ফি|টাকা|চার্জ)(?:$|[\s,।?!])|\bprice\b|\bfee(s)?\b|\bcost\b|\bcharge(s)?\b|\bkoto\b/i.test(
       customerMessage,
@@ -525,9 +531,21 @@ export function analyzeConversationTurn(
     )
   }
 
+  if (isStatusCheckQuery) {
+    contextHints.push(
+      'Customer is asking to CHECK STATUS of an existing application, NOT to submit a new application. Do NOT list new-application mandatory/additional documents unless asked; follow the Service Status Check template and ask for Application ID / Reference number, applicant name, and service name.',
+    )
+  }
+
+  if (isServiceNumber && !isStatusCheckQuery) {
+    contextHints.push(
+      'Customer selected a numbered service from the menu. Match the exact number in [AUTHORITATIVE SERVICE LIST] and respond with that service’s Mandatory (✅) and Additional (-) documents following [WHATSAPP REPLY TEMPLATES].',
+    )
+  }
+
   if (activeServiceContext && (isPronounFollowUp || isDocumentQuestion || asksPrice)) {
     contextHints.push(
-      `Active conversation topic resolved from previous messages: ${activeServiceContext}. Answer this follow-up specifically for ${activeServiceContext}.`,
+      `Active conversation topic resolved from previous messages: ${activeServiceContext}. Answer this follow-up specifically for ${activeServiceContext}. Keep Mandatory (✅) and Additional (-) documents strictly separated and never invent prices or documents.`,
     )
   }
 

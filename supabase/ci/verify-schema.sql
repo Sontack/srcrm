@@ -218,6 +218,12 @@ BEGIN
     RAISE EXCEPTION 'messages.message_metadata or public.message_events missing — migration 072 did not apply';
   END IF;
 
+  IF to_regclass('public.ai_service_catalog') IS NULL
+     OR to_regclass('public.ai_reply_templates') IS NULL
+     OR to_regclass('public.ai_knowledge_audit_history') IS NULL THEN
+    RAISE EXCEPTION 'AI service catalog / reply templates / audit history tables missing — migration 073 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

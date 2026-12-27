@@ -134,6 +134,13 @@ export function resolveInstructionConflicts(
     )
   }
 
+  // 4. Authoritative Service Catalog & Strict Mandatory/Additional Document Separation
+  if (combinedKb.includes('[VERIFIED SERVICE DOCUMENTS & REQUIREMENTS')) {
+    resolutions.push(
+      'Always use [VERIFIED SERVICE DOCUMENTS & REQUIREMENTS] and [AUTHORITATIVE SERVICE LIST] as single source of truth: preserve identical numbering, separate ✅ Mandatory Documents from - Additional Documents, and NEVER invent unconfigured prices or documents.',
+    )
+  }
+
   return resolutions
 }
 
@@ -286,7 +293,7 @@ export async function executeAiSkillPipeline(args: {
         accountId,
         config,
         analysis.expandedKnowledgeQuery || analysis.customerMessage,
-        { k: 24 },
+        { k: 24, activeServiceHint: analysis.activeServiceContext },
       )
 
   // Step 6: Resolve conflicting instructions using skill priority & business rules

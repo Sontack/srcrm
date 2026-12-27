@@ -14,9 +14,18 @@ import {
   AlertTriangle,
   Info,
   ShieldCheck,
+  FolderCheck,
+  Sparkles,
+  Palette,
+  History,
 } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import type { KnowledgeAuditReport } from '@/lib/ai/kb-audit';
+import type { AiServiceRecord } from '@/types';
+import { ServiceDocumentsManager } from '@/components/ai-knowledge/service-documents-manager';
+import { ServiceDocumentsPlayground } from '@/components/ai-knowledge/service-documents-playground';
+import { WhatsAppReplyDesigner } from '@/components/ai-knowledge/whatsapp-reply-designer';
+import { KnowledgeAuditHistory } from '@/components/ai-knowledge/knowledge-audit-history';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -85,8 +94,16 @@ export function AiKnowledgeCard({
 }) {
   const [docs, setDocs] = useState<DocSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [workspaceSection, setWorkspaceSection] = useState<
+    'services' | 'knowledge' | 'playground' | 'templates' | 'history'
+  >('services');
   const [activeTab, setActiveTab] = useState<KnowledgeCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Dynamic Service Documents catalog state
+  const [services, setServices] = useState<AiServiceRecord[]>([]);
+  const [servicesLoading, setServicesLoading] = useState(true);
+  const [playgroundServiceId, setPlaygroundServiceId] = useState<string | null>(null);
 
   // Dialog State
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -121,6 +138,24 @@ export function AiKnowledgeCard({
     }
   }, []);
 
+  const fetchServices = useCallback(async (includeArchived = false) => {
+    setServicesLoading(true);
+    try {
+      const res = await fetch(
+        `/api/ai/service-documents${includeArchived ? '?includeArchived=true' : ''}`,
+        { cache: 'no-store' },
+      );
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.services)) {
+        setServices(data.services);
+      }
+    } catch {
+      // non-fatal on initial load
+    } finally {
+      setServicesLoading(false);
+    }
+  }, []);
+
   const fetchDocs = useCallback(async () => {
     setLoading(true);
     try {
@@ -140,7 +175,8 @@ export function AiKnowledgeCard({
     if (!accountId || loadedAccountIdRef.current === accountId) return;
     loadedAccountIdRef.current = accountId;
     void fetchDocs();
-  }, [accountId, fetchDocs]);
+    void fetchServices();
+  }, [accountId, fetchDocs, fetchServices]);
 
   const openNew = (cat: string = 'general') => {
     setEditingId(null);
@@ -351,6 +387,115 @@ export function AiKnowledgeCard({
       </CardHeader>
 
       <CardContent className="space-y-4">
+        {/* Primary Knowledge Workspace Switcher */}
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/80 bg-muted/30 p-1.5">
+          <button
+            type="button"
+            onClick={() => setWorkspaceSection('services')}
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              workspaceSection === 'services'
+                ? 'bg-primary text-primary-foreground shadow-sm'
+                : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
+            }`}
+          >
+            <FolderCheck className="size-3.5" />
+            <span>Service Documents</span>
+            <span className="rounded-full bg-black/15 px-1.5 py-0 text-[10px]">
+              {services.filter((s) => !s.is_archived).length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setWorkspaceSection('knowledge')}
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              workspaceSection === 'knowledge'
+                ? 'bg-primary text-primary-foreground shadow-sm'
+                : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
+            }`}
+          >
+            <BookOpen className="size-3.5" />
+            <span>Knowledge Base Entries</span>
+            <span className="rounded-full bg-black/15 px-1.5 py-0 text-[10px]">
+              {docs.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setWorkspaceSection('playground')}
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              workspaceSection === 'playground'
+                ? 'bg-primary text-primary-foreground shadow-sm'
+                : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
+            }`}
+          >
+            <Sparkles className="size-3.5" />
+            <span>Playground &amp; AI Teaching</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setWorkspaceSection('templates')}
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              workspaceSection === 'templates'
+                ? 'bg-primary text-primary-foreground shadow-sm'
+                : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
+            }`}
+          >
+            <Palette className="size-3.5" />
+            <span>WhatsApp Reply Templates &amp; Design</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setWorkspaceSection('history')}
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              workspaceSection === 'history'
+                ? 'bg-primary text-primary-foreground shadow-sm'
+                : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
+            }`}
+          >
+            <History className="size-3.5" />
+            <span>Version History</span>
+          </button>
+        </div>
+
+        {workspaceSection === 'services' && (
+          <ServiceDocumentsManager
+            canEdit={canEdit}
+            services={services}
+            loading={servicesLoading}
+            onRefresh={fetchServices}
+            onTestInPlayground={(id) => {
+              setPlaygroundServiceId(id);
+              setWorkspaceSection('playground');
+            }}
+          />
+        )}
+
+        {workspaceSection === 'playground' && (
+          <ServiceDocumentsPlayground
+            canEdit={canEdit}
+            services={services}
+            preselectedServiceId={playgroundServiceId}
+            onKnowledgeUpdated={() => fetchServices(false)}
+          />
+        )}
+
+        {workspaceSection === 'templates' && (
+          <WhatsAppReplyDesigner canEdit={canEdit} services={services} />
+        )}
+
+        {workspaceSection === 'history' && (
+          <KnowledgeAuditHistory
+            canEdit={canEdit}
+            onRolledBack={() => fetchServices(false)}
+          />
+        )}
+
+        {workspaceSection === 'knowledge' && (
+          <>
         {/* Knowledge Base Health & Conflict Review Banner */}
         {auditReport && auditReport.findings.length > 0 && (
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5 text-xs space-y-2">
@@ -551,6 +696,8 @@ export function AiKnowledgeCard({
               );
             })}
           </div>
+        )}
+          </>
         )}
       </CardContent>
 
