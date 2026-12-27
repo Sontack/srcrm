@@ -6,10 +6,17 @@ import { PRINT_STORAGE_BUCKET } from './constants';
 import {
   calculatePrintOrderEstimate,
   DEFAULT_PORTAL_PRICING,
+  resolveDocumentLayouts,
+  resolveServiceCatalog,
 } from './portal-pricing';
 import { createSignedPrintUrl } from './storage-helper';
 
-export { calculatePrintOrderEstimate, DEFAULT_PORTAL_PRICING };
+export {
+  calculatePrintOrderEstimate,
+  DEFAULT_PORTAL_PRICING,
+  resolveDocumentLayouts,
+  resolveServiceCatalog,
+};
 
 export function generatePortalSlug(accountId: string): string {
   const short = crypto.createHash('sha256').update(accountId).digest('hex').slice(0, 8);
@@ -45,6 +52,10 @@ export async function getOrCreatePortalSettings(
       allowed_formats: rec.allowed_formats,
       online_payment_enabled: rec.online_payment_enabled,
       cash_payment_enabled: rec.cash_payment_enabled,
+      payment_qr_enabled: rec.payment_qr_enabled !== false,
+      payment_instructions:
+        rec.payment_instructions ||
+        'Scan the Payment QR code above with any UPI app and enter your 12-digit UTR / Reference number.',
       payment_qr_storage_path: rec.payment_qr_storage_path ?? null,
       payment_qr_signed_url: qrSignedUrl,
       payment_qr_mime_type: rec.payment_qr_mime_type ?? null,
@@ -56,6 +67,13 @@ export async function getOrCreatePortalSettings(
       has_webhook_secret: Boolean(rec.payment_webhook_secret_encrypted),
       auto_print_verified_paid: Boolean(rec.auto_print_verified_paid),
       pricing_rules: { ...DEFAULT_PORTAL_PRICING, ...(rec.pricing_rules ?? {}) },
+      service_catalog: resolveServiceCatalog(
+        Array.isArray(rec.service_catalog) ? rec.service_catalog : [],
+        rec.pricing_rules,
+      ),
+      document_layout_presets: resolveDocumentLayouts(
+        Array.isArray(rec.document_layout_presets) ? rec.document_layout_presets : [],
+      ),
       notify_customer_whatsapp: rec.notify_customer_whatsapp !== false,
     };
   }
@@ -67,6 +85,8 @@ export async function getOrCreatePortalSettings(
       account_id: accountId,
       portal_slug: slug,
       pricing_rules: DEFAULT_PORTAL_PRICING,
+      service_catalog: resolveServiceCatalog([], DEFAULT_PORTAL_PRICING),
+      document_layout_presets: resolveDocumentLayouts([]),
     })
     .select('*')
     .single();
@@ -77,6 +97,11 @@ export async function getOrCreatePortalSettings(
 
   return {
     ...(created as unknown as PrintPortalSettingsRecord),
+    service_catalog: resolveServiceCatalog(
+      created.service_catalog,
+      created.pricing_rules,
+    ),
+    document_layout_presets: resolveDocumentLayouts(created.document_layout_presets),
     has_gateway_secret: false,
     has_webhook_secret: false,
     payment_qr_signed_url: null,

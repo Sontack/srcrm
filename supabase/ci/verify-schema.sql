@@ -254,6 +254,22 @@ BEGIN
     RAISE EXCEPTION 'Central Print Key Pool / Portal / Payment columns missing — migration 076 did not apply';
   END IF;
 
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'whatsapp_config' AND column_name = 'display_phone_number'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'print_portal_settings' AND column_name = 'service_catalog'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'print_jobs' AND column_name = 'document_layout'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'print_job_files' AND column_name = 'side'
+  ) THEN
+    RAISE EXCEPTION 'Print Studio services / layouts / display_phone_number columns missing — migration 077 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

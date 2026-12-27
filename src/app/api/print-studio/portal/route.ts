@@ -20,9 +20,10 @@ export async function GET(request: Request) {
 
     const portalUrl = `${origin.replace(/\/+$/, '')}/print-portal/${portal.portal_slug}`;
 
-    const [qrSvg, qrPngDataUrl] = await Promise.all([
-      QRCode.toString(portalUrl, { type: 'svg', width: 320, margin: 2, errorCorrectionLevel: 'M' }),
+    const [qrSvg, qrPngDataUrl, qrHighResPngDataUrl] = await Promise.all([
+      QRCode.toString(portalUrl, { type: 'svg', width: 360, margin: 2, errorCorrectionLevel: 'M' }),
       QRCode.toDataURL(portalUrl, { width: 640, margin: 2, errorCorrectionLevel: 'M' }),
+      QRCode.toDataURL(portalUrl, { width: 1200, margin: 3, errorCorrectionLevel: 'H' }),
     ]);
 
     return NextResponse.json({
@@ -30,6 +31,7 @@ export async function GET(request: Request) {
       portalUrl,
       qrSvg,
       qrPngDataUrl,
+      qrHighResPngDataUrl,
     });
   } catch (err) {
     return toErrorResponse(err);
@@ -105,6 +107,12 @@ export async function PATCH(request: Request) {
     if (typeof body.cash_payment_enabled === 'boolean') {
       patch.cash_payment_enabled = body.cash_payment_enabled;
     }
+    if (typeof body.payment_qr_enabled === 'boolean') {
+      patch.payment_qr_enabled = body.payment_qr_enabled;
+    }
+    if (typeof body.payment_instructions === 'string') {
+      patch.payment_instructions = body.payment_instructions.trim().slice(0, 600);
+    }
     if (typeof body.upi_id === 'string') patch.upi_id = body.upi_id.trim();
     if (typeof body.upi_payee_name === 'string') patch.upi_payee_name = body.upi_payee_name.trim();
     if (['none', 'static_qr', 'razorpay'].includes(String(body.payment_gateway_provider))) {
@@ -121,6 +129,12 @@ export async function PATCH(request: Request) {
     }
     if (body.pricing_rules && typeof body.pricing_rules === 'object') {
       patch.pricing_rules = body.pricing_rules;
+    }
+    if (Array.isArray(body.service_catalog)) {
+      patch.service_catalog = body.service_catalog;
+    }
+    if (Array.isArray(body.document_layout_presets)) {
+      patch.document_layout_presets = body.document_layout_presets;
     }
 
     const encSecret = encryptSecretIfProvided(body.payment_gateway_secret);

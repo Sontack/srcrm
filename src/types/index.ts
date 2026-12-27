@@ -1161,6 +1161,7 @@ export interface PrintJobFileRecord {
   print_job_id: string;
   whatsapp_media_id?: string | null;
   file_role: 'original' | 'working' | 'final_print_ready';
+  side?: 'single' | 'front' | 'back' | 'combined';
   file_name: string;
   mime_type: string;
   file_size: number;
@@ -1283,6 +1284,11 @@ export interface PrintJobRecord {
   payment_verified_at?: string | null;
   customer_status_token?: string | null;
   print_options?: Record<string, unknown>;
+  service_id?: string | null;
+  service_name?: string;
+  document_layout?: string;
+  front_back_required?: boolean;
+  pricing_snapshot?: Record<string, unknown>;
   created_at: string;
   updated_at: string;
   files?: PrintJobFileRecord[];
@@ -1418,10 +1424,56 @@ export interface PrintAiKeyRecord {
 
 export interface PrintPortalPricingRules {
   bwPerPageInr: number;
+  doubleSidedBwPerPageInr?: number;
   colorPerPageInr: number;
   passportSheetInr: number;
   photoPrint4x6Inr: number;
   photoPrintA4Inr: number;
+  voterCardA4Inr?: number;
+  aadhaarCardA4Inr?: number;
+}
+
+export type PrintServiceCategory =
+  | 'document_xerox'
+  | 'color_document'
+  | 'id_card_layout'
+  | 'photo_printing'
+  | 'passport_photo'
+  | 'custom';
+
+export interface PrintServiceCatalogItem {
+  id: string;
+  name: string;
+  category: PrintServiceCategory;
+  paperSize: string;
+  allowedPaperSizes?: string[];
+  colorMode: 'bw' | 'color' | 'grayscale';
+  allowDoubleSided?: boolean;
+  requiresFrontBack: boolean;
+  defaultLayoutId?: string;
+  pricePerUnitInr: number;
+  doubleSidedPricePerUnitInr?: number;
+  minQuantity: number;
+  enabled: boolean;
+  description?: string;
+}
+
+export interface PrintDocumentLayoutPreset {
+  id: string;
+  name: string;
+  arrangement: 'vertical' | 'horizontal';
+  paperSize: 'A4' | 'A5' | 'A3' | 'Legal' | 'Letter';
+  orientation: 'portrait' | 'landscape';
+  slotWidthMm: number;
+  slotHeightMm: number;
+  marginTopMm: number;
+  marginLeftMm: number;
+  spacingMm: number;
+  alignment: 'center' | 'start' | 'end';
+  scalePercent: number;
+  colorMode: 'bw' | 'color' | 'grayscale';
+  isBuiltIn?: boolean;
+  description?: string;
 }
 
 export interface PrintPortalSettingsRecord {
@@ -1435,6 +1487,8 @@ export interface PrintPortalSettingsRecord {
   allowed_formats: string[];
   online_payment_enabled: boolean;
   cash_payment_enabled: boolean;
+  payment_qr_enabled?: boolean;
+  payment_instructions?: string;
   payment_qr_storage_path?: string | null;
   payment_qr_signed_url?: string | null;
   payment_qr_mime_type?: string | null;
@@ -1446,5 +1500,7 @@ export interface PrintPortalSettingsRecord {
   has_webhook_secret?: boolean;
   auto_print_verified_paid: boolean;
   pricing_rules: PrintPortalPricingRules;
+  service_catalog?: PrintServiceCatalogItem[];
+  document_layout_presets?: PrintDocumentLayoutPreset[];
   notify_customer_whatsapp: boolean;
 }

@@ -10,7 +10,10 @@ import {
   type PhotoSheetCalculation,
   type PhotoSheetLayoutOptions,
 } from './constants';
-import type { PrintPassportPreset } from '@/types';
+import type {
+  PrintDocumentLayoutPreset,
+  PrintPassportPreset,
+} from '@/types';
 
 export {
   calculatePhotoSheetLayout,
@@ -722,5 +725,222 @@ export async function buildPassportPrintSheet(
     pdfBuffer: Buffer.from(pdfBytes),
     jpgBuffer,
     layout,
+  };
+}
+
+/**
+ * Arranges mandatory Front Side & Back Side documents onto one single A4/configured PDF page
+ * cleanly without stretching or duplicating the Front Side into the Back slot:
+ * - Vertical ('small_voter_vertical'): Front Side on TOP, Back Side directly BELOW it.
+ * - Horizontal ('large_aadhaar_side_by_side'): Front Side on LEFT, Back Side on RIGHT side-by-side.
+ * - Custom: Honors configurable orientation, dimensions, margins, spacing, alignment, scaling, & colour mode.
+ */
+export async function composeFrontBackDocumentPdf(args: {
+  frontBuffer: Buffer;
+  frontMimeType: string;
+  backBuffer: Buffer;
+  backMimeType: string;
+  layout: PrintDocumentLayoutPreset;
+}): Promise<{
+  pdfBuffer: Buffer;
+  previewJpgBuffer: Buffer;
+  pageWidthMm: number;
+  pageHeightMm: number;
+}> {
+  if (!args.frontBuffer?.length || !args.backBuffer?.length) {
+    throw new Error(
+      'Both Front Side and Back Side files are required; missing side cannot be auto-duplicated.',
+    );
+  }
+
+  const dims = resolvePaperDimensionsMm(args.layout.paperSize, args.layout.orientation);
+  const pageWmm =
+    args.layout.orientation === 'landscape'
+      ? Math.max(dims.widthMm, dims.heightMm)
+      : Math.min(dims.widthMm, dims.heightMm);
+  const pageHmm =
+    args.layout.orientation === 'landscape'
+      ? Math.min(dims.widthMm, dims.heightMm)
+      : Math.max(dims.widthMm, dims.heightMm);
+
+  const scaleFactor = Math.max(0.4, Math.min(1.6, (args.layout.scalePercent || 100) / 100));
+  const slotWmm = Math.max(30, args.layout.slotWidthMm * scaleFactor);
+  const slotHmm = Math.max(25, args.layout.slotHeightMm * scaleFactor);
+  const spacingMm = Math.max(2, args.layout.spacingMm ?? 10);
+  const marginTopMm = Math.max(4, args.layout.marginTopMm ?? 15);
+  const marginLeftMm = Math.max(4, args.layout.marginLeftMm ?? 15);
+
+  const pageWpt = mmToPoints(pageWmm);
+  const pageHpt = mmToPoints(pageHmm);
+  const slotWpt = mmToPoints(slotWmm);
+  const slotHpt = mmToPoints(slotHmm);
+  const spacingPt = mmToPoints(spacingMm);
+  const marginTopPt = mmToPoints(marginTopMm);
+  const marginLeftPt = mmToPoints(marginLeftMm);
+
+  async function renderSideToPngAndDraw(
+    buf: Buffer,
+    mime: string,
+  ): Promise<{ type: 'png'; bytes: Buffer } | { type: 'pdf'; bytes: Buffer }> {
+    if (mime.includes('pdf')) {
+      return { type: 'pdf', bytes: buf };
+    }
+    let pipe = sharp(buf).rotate();
+    if (args.layout.colorMode === 'grayscale') {
+      pipe = pipe.grayscale();
+    } else if (args.layout.colorMode === 'bw') {
+      pipe = pipe.grayscale().threshold(145);
+    }
+    const pngBytes = await pipe.png().toBuffer();
+    return { type: 'png', bytes: pngBytes };
+  }
+
+  const [frontPrep, backPrep] = await Promise.all([
+    renderSideToPngAndDraw(args.frontBuffer, args.frontMimeType),
+    renderSideToPngAndDraw(args.backBuffer, args.backMimeType),
+  ]);
+
+  const pdfDoc = await PDFDocument.create();
+  const page = pdfDoc.addPage([pageWpt, pageHpt]);
+
+  // Compute Front & Back bounding boxes (Top-Left coordinate system converted to PDF bottom-up Y)
+  let frontXpt: number;
+  let frontTopYpt: number;
+  let backXpt: number;
+  let backTopYpt: number;
+
+  if (args.layout.arrangement === 'horizontal') {
+    const totalW = slotWpt * 2 + spacingPt;
+    const startX =
+      args.layout.alignment === 'start'
+        ? marginLeftPt
+        : args.layout.alignment === 'end'
+          ? Math.max(marginLeftPt, pageWpt - marginLeftPt - totalW)
+          : Math.max(8, (pageWpt - totalW) / 2);
+    const startTopY =
+      args.layout.alignment === 'center'
+        ? Math.max(8, (pageHpt - slotHpt) / 2)
+        : marginTopPt;
+    frontXpt = startX;
+    frontTopYpt = startTopY;
+    backXpt = startX + slotWpt + spacingPt;
+    backTopYpt = startTopY;
+  } else {
+    // Vertical arrangement (Front Side on Top, Back Side directly Below)
+    const startX =
+      args.layout.alignment === 'start'
+        ? marginLeftPt
+        : args.layout.alignment === 'end'
+          ? Math.max(marginLeftPt, pageWpt - marginLeftPt - slotWpt)
+          : Math.max(8, (pageWpt - slotWpt) / 2);
+    frontXpt = startX;
+    frontTopYpt = marginTopPt;
+    backXpt = startX;
+    backTopYpt = marginTopPt + slotHpt + spacingPt;
+  }
+
+  async function drawIntoSlot(
+    prep: { type: 'png' | 'pdf'; bytes: Buffer },
+    boxXpt: number,
+    boxTopYpt: number,
+  ): Promise<void> {
+    if (prep.type === 'png') {
+      const img = await pdfDoc.embedPng(prep.bytes);
+      const scale = Math.min(slotWpt / img.width, slotHpt / img.height);
+      const drawW = img.width * scale;
+      const drawH = img.height * scale;
+      const centeredX = boxXpt + (slotWpt - drawW) / 2;
+      const centeredTopY = boxTopYpt + (slotHpt - drawH) / 2;
+      page.drawImage(img, {
+        x: centeredX,
+        y: pageHpt - centeredTopY - drawH,
+        width: drawW,
+        height: drawH,
+      });
+      return;
+    }
+
+    const src = await PDFDocument.load(prep.bytes, { ignoreEncryption: true });
+    const first = src.getPageIndices()[0];
+    if (first === undefined) return;
+    const embedded = await pdfDoc.embedPage(src.getPage(first));
+    const scale = Math.min(slotWpt / embedded.width, slotHpt / embedded.height);
+    const drawW = embedded.width * scale;
+    const drawH = embedded.height * scale;
+    const centeredX = boxXpt + (slotWpt - drawW) / 2;
+    const centeredTopY = boxTopYpt + (slotHpt - drawH) / 2;
+    page.drawPage(embedded, {
+      x: centeredX,
+      y: pageHpt - centeredTopY - drawH,
+      width: drawW,
+      height: drawH,
+    });
+  }
+
+  await drawIntoSlot(frontPrep, frontXpt, frontTopYpt);
+  await drawIntoSlot(backPrep, backXpt, backTopYpt);
+
+  // Build crisp 150 DPI preview JPEG canvas showing exact Front & Back page arrangement
+  const previewDpi = 150;
+  const pageWpx = mmToPixels(pageWmm, previewDpi);
+  const pageHpx = mmToPixels(pageHmm, previewDpi);
+  const slotWpx = Math.max(40, Math.round((slotWpt / pageWpt) * pageWpx));
+  const slotHpx = Math.max(30, Math.round((slotHpt / pageHpt) * pageHpx));
+
+  const frontTile =
+    frontPrep.type === 'png'
+      ? await sharp(frontPrep.bytes)
+          .resize(slotWpx, slotHpx, {
+            fit: 'contain',
+            background: { r: 255, g: 255, b: 255 },
+          })
+          .png()
+          .toBuffer()
+      : null;
+  const backTile =
+    backPrep.type === 'png'
+      ? await sharp(backPrep.bytes)
+          .resize(slotWpx, slotHpx, {
+            fit: 'contain',
+            background: { r: 255, g: 255, b: 255 },
+          })
+          .png()
+          .toBuffer()
+      : null;
+
+  const overlays: OverlayOptions[] = [];
+  if (frontTile) {
+    overlays.push({
+      input: frontTile,
+      left: Math.max(0, Math.round((frontXpt / pageWpt) * pageWpx)),
+      top: Math.max(0, Math.round((frontTopYpt / pageHpt) * pageHpx)),
+    });
+  }
+  if (backTile) {
+    overlays.push({
+      input: backTile,
+      left: Math.max(0, Math.round((backXpt / pageWpt) * pageWpx)),
+      top: Math.max(0, Math.round((backTopYpt / pageHpt) * pageHpx)),
+    });
+  }
+
+  const previewJpgBuffer = await sharp({
+    create: {
+      width: pageWpx,
+      height: pageHpx,
+      channels: 3,
+      background: { r: 255, g: 255, b: 255 },
+    },
+  })
+    .composite(overlays)
+    .jpeg({ quality: 90 })
+    .toBuffer();
+
+  const pdfBytes = await pdfDoc.save();
+  return {
+    pdfBuffer: Buffer.from(pdfBytes),
+    previewJpgBuffer,
+    pageWidthMm: pageWmm,
+    pageHeightMm: pageHmm,
   };
 }

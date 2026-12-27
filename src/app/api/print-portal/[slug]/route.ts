@@ -8,16 +8,22 @@ import {
   generateJobCode,
 } from '@/lib/print-studio/constants';
 import {
-  calculatePrintOrderEstimate,
+  calculateCatalogOrderPrice,
   DEFAULT_PORTAL_PRICING,
-} from '@/lib/print-studio/portal-service';
+  resolveDocumentLayouts,
+  resolveServiceCatalog,
+} from '@/lib/print-studio/portal-pricing';
 import {
   createSignedPrintUrl,
   uploadPrivatePrintFile,
 } from '@/lib/print-studio/storage-helper';
-import { inspectPrintBuffer } from '@/lib/print-studio/image-pdf-processor';
+import {
+  composeFrontBackDocumentPdf,
+  inspectPrintBuffer,
+} from '@/lib/print-studio/image-pdf-processor';
 import { logPrintJobEvent } from '@/lib/print-studio/whatsapp-intake';
 import { decrypt } from '@/lib/whatsapp/encryption';
+import type { PrintDocumentLayoutPreset } from '@/types';
 
 type Params = { params: Promise<{ slug: string }> };
 
@@ -46,7 +52,7 @@ export async function GET(request: Request, { params }: Params) {
   const { data: portal } = await db
     .from('print_portal_settings')
     .select(
-      'account_id, portal_slug, portal_enabled, portal_title, portal_welcome_text, max_file_size_mb, allowed_formats, online_payment_enabled, cash_payment_enabled, payment_qr_storage_path, upi_id, upi_payee_name, payment_gateway_provider, payment_gateway_key_id, pricing_rules',
+      'account_id, portal_slug, portal_enabled, portal_title, portal_welcome_text, max_file_size_mb, allowed_formats, online_payment_enabled, cash_payment_enabled, payment_qr_enabled, payment_instructions, payment_qr_storage_path, upi_id, upi_payee_name, payment_gateway_provider, payment_gateway_key_id, pricing_rules, service_catalog, document_layout_presets',
     )
     .eq('portal_slug', slug)
     .maybeSingle();
@@ -60,7 +66,7 @@ export async function GET(request: Request, { params }: Params) {
     const { data: job } = await db
       .from('print_jobs')
       .select(
-        'id, job_code, customer_name, job_type, status, workflow_stage, payment_mode, payment_status, estimated_amount_inr, paid_amount_inr, copies, quality_status, quality_issues, failure_reason, created_at, updated_at',
+        'id, job_code, customer_name, job_type, service_id, service_name, document_layout, front_back_required, pricing_snapshot, status, workflow_stage, payment_mode, payment_status, estimated_amount_inr, paid_amount_inr, copies, quality_status, quality_issues, failure_reason, created_at, updated_at',
       )
       .eq('account_id', portal.account_id)
       .eq('customer_status_token', statusToken)
@@ -84,13 +90,21 @@ export async function GET(request: Request, { params }: Params) {
   }
 
   let uploadedPaymentQrUrl: string | null = null;
-  if (portal.payment_qr_storage_path) {
+  if (portal.payment_qr_enabled !== false && portal.payment_qr_storage_path) {
     uploadedPaymentQrUrl = await createSignedPrintUrl(
       db,
       String(portal.payment_qr_storage_path),
       900,
     );
   }
+
+  const catalog = resolveServiceCatalog(
+    Array.isArray(portal.service_catalog) ? portal.service_catalog : [],
+    portal.pricing_rules ?? {},
+  ).filter((s) => s.enabled);
+  const layouts = resolveDocumentLayouts(
+    Array.isArray(portal.document_layout_presets) ? portal.document_layout_presets : [],
+  );
 
   return NextResponse.json({
     enabled: true,
@@ -101,6 +115,10 @@ export async function GET(request: Request, { params }: Params) {
     allowedFormats: portal.allowed_formats,
     onlinePaymentEnabled: portal.online_payment_enabled,
     cashPaymentEnabled: portal.cash_payment_enabled,
+    paymentQrEnabled: portal.payment_qr_enabled !== false,
+    paymentInstructions:
+      portal.payment_instructions ||
+      'Scan the Payment QR code above with any UPI app and enter your 12-digit UTR / Reference number.',
     paymentGatewayProvider: portal.payment_gateway_provider,
     razorpayKeyId:
       portal.payment_gateway_provider === 'razorpay' ? portal.payment_gateway_key_id : null,
@@ -108,6 +126,8 @@ export async function GET(request: Request, { params }: Params) {
     upiPayeeName: portal.upi_payee_name || portal.portal_title,
     paymentQrUrl: uploadedPaymentQrUrl,
     pricing: { ...DEFAULT_PORTAL_PRICING, ...(portal.pricing_rules ?? {}) },
+    serviceCatalog: catalog,
+    documentLayoutPresets: layouts,
   });
 }
 
@@ -303,40 +323,40 @@ export async function POST(request: Request, { params }: Params) {
     return NextResponse.json({ error: 'Unknown portal action' }, { status: 400 });
   }
 
-  // 2) Multipart Customer File Upload
+  // 2) Multipart Customer File Upload (Single OR Mandatory Front Side + Back Side)
   const form = await request.formData();
-  const file = form.get('file');
-  if (!(file instanceof File)) {
-    return NextResponse.json({ error: 'Please select a document or photo file to upload.' }, { status: 400 });
+  const frontOrSingleFile = form.get('frontFile') instanceof File ? form.get('frontFile') : form.get('file');
+  if (!(frontOrSingleFile instanceof File)) {
+    return NextResponse.json(
+      { error: 'Please upload the required document/Front Side or photo file.' },
+      { status: 400 },
+    );
   }
 
   const maxBytes = Number(portal.max_file_size_mb || 20) * 1024 * 1024;
-  if (file.size === 0 || file.size > maxBytes) {
-    return NextResponse.json(
-      { error: `File size must be greater than 0 bytes and at most ${portal.max_file_size_mb} MB.` },
-      { status: 400 },
-    );
-  }
-
-  const mimeType = (file.type || '').split(';')[0].trim().toLowerCase();
   const allowedList: string[] = Array.isArray(portal.allowed_formats)
     ? portal.allowed_formats
     : ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
-  if (!allowedList.includes(mimeType)) {
-    return NextResponse.json(
-      { error: `Unsupported file type (${mimeType || file.name}). Please upload PDF, JPG, PNG, or WebP.` },
-      { status: 400 },
-    );
-  }
 
-  const buffer = Buffer.from(await file.arrayBuffer());
-  const inspection = await inspectPrintBuffer(buffer, mimeType, file.name);
-  if (inspection.detectedKind === 'unsupported' || inspection.pageCount === 0) {
-    return NextResponse.json(
-      { error: inspection.qualityIssues[0] ?? 'Corrupted or unreadable file rejected.' },
-      { status: 400 },
-    );
-  }
+  const validateUploadedFile = async (f: File, label: string) => {
+    if (f.size === 0 || f.size > maxBytes) {
+      throw new Error(
+        `${label} size must be greater than 0 bytes and at most ${portal.max_file_size_mb} MB.`,
+      );
+    }
+    const mime = (f.type || '').split(';')[0].trim().toLowerCase();
+    if (!allowedList.includes(mime)) {
+      throw new Error(
+        `${label} has unsupported file type (${mime || f.name}). Supported: PDF, JPG, PNG, WebP.`,
+      );
+    }
+    const buf = Buffer.from(await f.arrayBuffer());
+    const insp = await inspectPrintBuffer(buf, mime, f.name);
+    if (insp.detectedKind === 'unsupported' || insp.pageCount === 0) {
+      throw new Error(`${label}: ${insp.qualityIssues[0] ?? 'Corrupted or unreadable file.'}`);
+    }
+    return { buffer: buf, mimeType: mime, inspection: insp, name: f.name };
+  };
 
   const customerName = String(form.get('customerName') ?? 'Portal Customer').trim().slice(0, 100);
   const customerPhone = String(form.get('customerPhone') ?? '').trim().slice(0, 30);
@@ -347,27 +367,111 @@ export async function POST(request: Request, { params }: Params) {
     );
   }
 
+  const catalog = resolveServiceCatalog(
+    Array.isArray(portal.service_catalog) ? portal.service_catalog : [],
+    portal.pricing_rules ?? {},
+  ).filter((s) => s.enabled);
+  const layouts = resolveDocumentLayouts(
+    Array.isArray(portal.document_layout_presets) ? portal.document_layout_presets : [],
+  );
+
+  const serviceId = String(form.get('serviceId') ?? '').trim();
+  const matchedService = catalog.find((s) => s.id === serviceId) ?? null;
+
+  const layoutId = String(
+    form.get('documentLayout') ??
+      matchedService?.defaultLayoutId ??
+      (matchedService?.requiresFrontBack ? 'small_voter_vertical' : 'single_page'),
+  ).trim();
+  const matchedLayout: PrintDocumentLayoutPreset | null =
+    layouts.find((l) => l.id === layoutId) ?? null;
+
+  const frontBackRequired = Boolean(
+    matchedService?.requiresFrontBack ||
+      form.get('frontBackRequired') === 'true' ||
+      matchedLayout !== null,
+  );
+
+  const rawBackFile = form.get('backFile');
+  if (frontBackRequired && !(rawBackFile instanceof File)) {
+    return NextResponse.json(
+      {
+        error:
+          'Back Side upload is required for this document layout. Please upload the Back Side separately.',
+      },
+      { status: 400 },
+    );
+  }
+
+  let frontAsset: Awaited<ReturnType<typeof validateUploadedFile>>;
+  let backAsset: Awaited<ReturnType<typeof validateUploadedFile>> | null = null;
+  try {
+    frontAsset = await validateUploadedFile(
+      frontOrSingleFile,
+      frontBackRequired ? 'Front Side' : 'File',
+    );
+    if (rawBackFile instanceof File) {
+      backAsset = await validateUploadedFile(rawBackFile, 'Back Side');
+    }
+  } catch (valErr) {
+    return NextResponse.json(
+      { error: valErr instanceof Error ? valErr.message : 'File validation failed' },
+      { status: 400 },
+    );
+  }
+
   const rawService = String(form.get('serviceType') ?? 'document');
   const serviceType: 'document' | 'passport_photo' | 'photo' =
-    rawService === 'passport_photo'
+    matchedService?.category === 'passport_photo' || rawService === 'passport_photo'
       ? 'passport_photo'
-      : rawService === 'photo'
+      : matchedService?.category === 'photo_printing' || rawService === 'photo'
         ? 'photo'
         : 'document';
-  const paperSize = String(form.get('paperSize') ?? (serviceType === 'passport_photo' ? '4x6' : 'A4'));
-  const colorModeRaw = String(form.get('colorMode') ?? 'color');
-  const colorMode: 'color' | 'grayscale' | 'bw' =
-    colorModeRaw === 'bw' ? 'bw' : colorModeRaw === 'grayscale' ? 'grayscale' : 'color';
-  const copies = Math.max(1, Math.min(200, Number(form.get('copies') ?? 1)));
 
-  const estimatedAmount = calculatePrintOrderEstimate({
+  const paperSize = String(
+    form.get('paperSize') ??
+      matchedLayout?.paperSize ??
+      matchedService?.paperSize ??
+      (serviceType === 'passport_photo' ? '4x6' : 'A4'),
+  );
+  const duplexMode = String(form.get('duplexMode') ?? 'single') === 'double' ? 'double' : 'single';
+  const colorModeRaw = String(
+    form.get('colorMode') ?? matchedLayout?.colorMode ?? matchedService?.colorMode ?? 'bw',
+  );
+  // Enforce: Document Xerox / Photocopy MUST be Black & White only
+  const enforcedColorMode: 'color' | 'grayscale' | 'bw' =
+    matchedService?.category === 'document_xerox'
+      ? 'bw'
+      : colorModeRaw === 'bw'
+        ? 'bw'
+        : colorModeRaw === 'grayscale'
+          ? 'grayscale'
+          : 'color';
+
+  const requestedCopies = Math.max(1, Math.min(200, Number(form.get('copies') ?? 1)));
+
+  const priceCalc = calculateCatalogOrderPrice({
+    service: matchedService,
     serviceType,
-    pageCount: inspection.pageCount,
-    copies,
-    colorMode,
+    pageCount: frontBackRequired ? 1 : frontAsset.inspection.pageCount,
+    copies: requestedCopies,
+    duplexMode,
+    colorMode: enforcedColorMode,
     paperSize,
     pricing: portal.pricing_rules ?? {},
   });
+
+  const allQualityIssues = [
+    ...frontAsset.inspection.qualityIssues,
+    ...(backAsset?.inspection.qualityIssues ?? []),
+  ];
+  const combinedQualityStatus =
+    frontAsset.inspection.qualityStatus === 'poor_rejected' ||
+    backAsset?.inspection.qualityStatus === 'poor_rejected'
+      ? 'poor_rejected'
+      : allQualityIssues.length > 0
+        ? 'needs_review'
+        : 'good';
 
   const { data: acctSettings } = await db
     .from('print_settings')
@@ -383,6 +487,20 @@ export async function POST(request: Request, { params }: Params) {
   const statusToken = crypto.randomBytes(18).toString('hex');
   const jobCode = generateJobCode();
 
+  // Optional custom Front/Back arrangement overrides from customer/studio
+  let effectiveLayout = matchedLayout;
+  const customArrange = String(form.get('customArrangement') ?? '');
+  if (!effectiveLayout && frontBackRequired) {
+    effectiveLayout = layouts[0];
+  }
+  if (effectiveLayout && (customArrange === 'vertical' || customArrange === 'horizontal')) {
+    effectiveLayout = {
+      ...effectiveLayout,
+      arrangement: customArrange,
+      orientation: customArrange === 'horizontal' ? 'landscape' : 'portrait',
+    };
+  }
+
   const { data: createdJob, error: jobErr } = await db
     .from('print_jobs')
     .insert({
@@ -390,28 +508,50 @@ export async function POST(request: Request, { params }: Params) {
       job_code: jobCode,
       customer_name: customerName,
       customer_phone: customerPhone,
-      original_message_text: `Customer QR Portal Upload: ${file.name} (${serviceType})`,
+      original_message_text: matchedService
+        ? `${matchedService.name} — ${frontAsset.name}${backAsset ? ` + ${backAsset.name}` : ''}`
+        : `Customer QR Portal Upload: ${frontAsset.name} (${serviceType})`,
       job_type: serviceType,
+      service_id: matchedService?.id ?? null,
+      service_name: matchedService?.name ?? serviceType,
+      document_layout: effectiveLayout?.id ?? 'single_page',
+      front_back_required: frontBackRequired,
+      pricing_snapshot: {
+        serviceId: matchedService?.id ?? null,
+        serviceName: matchedService?.name ?? serviceType,
+        unitPriceInr: priceCalc.unitPriceInr,
+        pageCount: priceCalc.pageCount,
+        copies: priceCalc.copies,
+        duplexMode: priceCalc.duplexMode,
+        paperSize,
+        colorMode: priceCalc.colorMode,
+        totalInr: priceCalc.totalInr,
+        breakdownLabel: priceCalc.breakdownLabel,
+        frozenAt: new Date().toISOString(),
+      },
       status:
-        inspection.qualityStatus === 'poor_rejected'
+        combinedQualityStatus === 'poor_rejected'
           ? 'needs_manual_review'
           : 'waiting_admin_approval',
       order_source: 'portal',
       workflow_stage:
-        inspection.qualityStatus === 'poor_rejected' ? 'processing' : 'preview_ready',
+        combinedQualityStatus === 'poor_rejected' ? 'processing' : 'preview_ready',
       payment_mode: 'none',
       payment_status: 'unpaid',
-      estimated_amount_inr: estimatedAmount,
-      copies,
+      estimated_amount_inr: priceCalc.totalInr,
+      copies: priceCalc.copies,
       customer_confirmed_at: new Date().toISOString(),
       customer_status_token: statusToken,
-      quality_status: inspection.qualityStatus,
-      quality_issues: inspection.qualityIssues,
+      quality_status: combinedQualityStatus,
+      quality_issues: allQualityIssues,
       print_options: {
+        serviceId: matchedService?.id ?? null,
         serviceType,
+        documentLayout: effectiveLayout?.id ?? 'single_page',
         paper_size: paperSize,
-        color_mode: colorMode,
-        copies,
+        color_mode: priceCalc.colorMode,
+        duplex_mode: priceCalc.duplexMode,
+        copies: priceCalc.copies,
       },
       idempotency_key: `portal:${portal.account_id}:${statusToken}`,
       retention_expires_at: retentionExpiresAt,
@@ -426,33 +566,146 @@ export async function POST(request: Request, { params }: Params) {
     );
   }
 
-  const { path: storagePath, sha256 } = await uploadPrivatePrintFile(db, {
+  // Save Front Side (or Single Document) Original File
+  const frontStored = await uploadPrivatePrintFile(db, {
     accountId: String(portal.account_id),
     jobId: String(createdJob.id),
     subRole: 'originals',
-    fileName: file.name,
-    mimeType,
-    buffer,
+    fileName: frontBackRequired ? `FRONT_${frontAsset.name}` : frontAsset.name,
+    mimeType: frontAsset.mimeType,
+    buffer: frontAsset.buffer,
   });
 
   await db.from('print_job_files').insert({
     account_id: portal.account_id,
     print_job_id: createdJob.id,
     file_role: 'original',
-    file_name: file.name,
-    mime_type: mimeType,
-    file_size: buffer.length,
-    storage_path: storagePath,
-    sha256,
-    page_count: inspection.pageCount,
-    image_width: inspection.width,
-    image_height: inspection.height,
-    detected_kind: inspection.detectedKind,
+    side: frontBackRequired ? 'front' : 'single',
+    file_name: frontAsset.name,
+    mime_type: frontAsset.mimeType,
+    file_size: frontAsset.buffer.length,
+    storage_path: frontStored.path,
+    sha256: frontStored.sha256,
+    page_count: frontAsset.inspection.pageCount,
+    image_width: frontAsset.inspection.width,
+    image_height: frontAsset.inspection.height,
+    detected_kind: frontAsset.inspection.detectedKind,
     metadata: {
-      estimatedDpi: inspection.estimatedDpi,
-      qualityIssues: inspection.qualityIssues,
+      estimatedDpi: frontAsset.inspection.estimatedDpi,
+      qualityIssues: frontAsset.inspection.qualityIssues,
     },
   });
+
+  let backPreviewUrl: string | null = null;
+  let arrangedPreviewUrl: string | null = null;
+
+  // Save Back Side Original + Arrange Front & Back onto Configured A4 Layout
+  if (backAsset && effectiveLayout) {
+    const backStored = await uploadPrivatePrintFile(db, {
+      accountId: String(portal.account_id),
+      jobId: String(createdJob.id),
+      subRole: 'originals',
+      fileName: `BACK_${backAsset.name}`,
+      mimeType: backAsset.mimeType,
+      buffer: backAsset.buffer,
+    });
+
+    await db.from('print_job_files').insert({
+      account_id: portal.account_id,
+      print_job_id: createdJob.id,
+      file_role: 'original',
+      side: 'back',
+      file_name: backAsset.name,
+      mime_type: backAsset.mimeType,
+      file_size: backAsset.buffer.length,
+      storage_path: backStored.path,
+      sha256: backStored.sha256,
+      page_count: backAsset.inspection.pageCount,
+      image_width: backAsset.inspection.width,
+      image_height: backAsset.inspection.height,
+      detected_kind: backAsset.inspection.detectedKind,
+      metadata: {
+        estimatedDpi: backAsset.inspection.estimatedDpi,
+        qualityIssues: backAsset.inspection.qualityIssues,
+      },
+    });
+
+    const composed = await composeFrontBackDocumentPdf({
+      frontBuffer: frontAsset.buffer,
+      frontMimeType: frontAsset.mimeType,
+      backBuffer: backAsset.buffer,
+      backMimeType: backAsset.mimeType,
+      layout: effectiveLayout,
+    });
+
+    const readyPdfStored = await uploadPrivatePrintFile(db, {
+      accountId: String(portal.account_id),
+      jobId: String(createdJob.id),
+      subRole: 'print_ready',
+      fileName: `${jobCode}-${effectiveLayout.id}-arranged.pdf`,
+      mimeType: 'application/pdf',
+      buffer: composed.pdfBuffer,
+    });
+
+    const previewJpgStored = await uploadPrivatePrintFile(db, {
+      accountId: String(portal.account_id),
+      jobId: String(createdJob.id),
+      subRole: 'versions',
+      fileName: `${jobCode}-${effectiveLayout.id}-preview.jpg`,
+      mimeType: 'image/jpeg',
+      buffer: composed.previewJpgBuffer,
+    });
+
+    await db.from('print_job_files').insert([
+      {
+        account_id: portal.account_id,
+        print_job_id: createdJob.id,
+        file_role: 'final_print_ready',
+        side: 'combined',
+        file_name: `${jobCode}-${effectiveLayout.id}-arranged.pdf`,
+        mime_type: 'application/pdf',
+        file_size: composed.pdfBuffer.length,
+        storage_path: readyPdfStored.path,
+        sha256: readyPdfStored.sha256,
+        page_count: 1,
+        detected_kind: 'pdf',
+        metadata: { layoutPreset: effectiveLayout },
+      },
+      {
+        account_id: portal.account_id,
+        print_job_id: createdJob.id,
+        file_role: 'working',
+        side: 'combined',
+        file_name: `${jobCode}-${effectiveLayout.id}-preview.jpg`,
+        mime_type: 'image/jpeg',
+        file_size: composed.previewJpgBuffer.length,
+        storage_path: previewJpgStored.path,
+        sha256: previewJpgStored.sha256,
+        page_count: 1,
+        detected_kind: 'document',
+        metadata: { layoutPreset: effectiveLayout },
+      },
+    ]);
+
+    [backPreviewUrl, arrangedPreviewUrl] = await Promise.all([
+      createSignedPrintUrl(db, backStored.path, 600),
+      createSignedPrintUrl(db, previewJpgStored.path, 600),
+    ]);
+  }
+
+  // Save per-job print settings respecting customer choice (locked B&W for Xerox)
+  await db.from('print_settings').upsert(
+    {
+      account_id: portal.account_id,
+      print_job_id: createdJob.id,
+      paper_size: paperSize,
+      orientation: effectiveLayout?.orientation ?? 'portrait',
+      color_mode: priceCalc.colorMode,
+      duplex_mode: priceCalc.duplexMode === 'double' ? 'long_edge' : 'single',
+      copies: priceCalc.copies,
+    },
+    { onConflict: 'print_job_id' },
+  );
 
   await logPrintJobEvent(db, {
     accountId: String(portal.account_id),
@@ -461,23 +714,23 @@ export async function POST(request: Request, { params }: Params) {
     actorType: 'customer',
     actorName: customerName,
     toStatus: String(createdJob.workflow_stage),
-    message: `Customer uploaded ${file.name} (${inspection.pageCount}p, est ₹${estimatedAmount}).`,
+    message: `Customer uploaded ${matchedService?.name ?? serviceType} (${priceCalc.breakdownLabel}).`,
   });
 
-  // Generate dynamic UPI QR if merchant configured UPI ID and uploaded QR wasn't provided
+  // Generate dynamic UPI QR if merchant enabled Payment QR & configured UPI ID
   let dynamicUpiQrDataUrl: string | null = null;
   let upiPayLink: string | null = null;
-  if (portal.online_payment_enabled && portal.upi_id) {
+  if (portal.online_payment_enabled && portal.payment_qr_enabled !== false && portal.upi_id) {
     upiPayLink = buildUpiUri(
       String(portal.upi_id),
       String(portal.upi_payee_name || portal.portal_title),
-      estimatedAmount,
+      priceCalc.totalInr,
       `Print Order ${jobCode}`,
     );
     dynamicUpiQrDataUrl = await QRCode.toDataURL(upiPayLink, { width: 320, margin: 1 });
   }
 
-  const signedPreviewUrl = await createSignedPrintUrl(db, storagePath, 600);
+  const frontPreviewUrl = await createSignedPrintUrl(db, frontStored.path, 600);
 
   return NextResponse.json(
     {
@@ -485,14 +738,22 @@ export async function POST(request: Request, { params }: Params) {
         id: createdJob.id,
         jobCode,
         statusToken,
-        estimatedAmountInr: estimatedAmount,
-        pageCount: inspection.pageCount,
-        copies,
+        serviceName: matchedService?.name ?? serviceType,
+        documentLayout: effectiveLayout?.id ?? 'single_page',
+        frontBackRequired,
+        estimatedAmountInr: priceCalc.totalInr,
+        breakdownLabel: priceCalc.breakdownLabel,
+        pageCount: priceCalc.pageCount,
+        copies: priceCalc.copies,
         paperSize,
-        colorMode,
-        qualityStatus: inspection.qualityStatus,
-        qualityIssues: inspection.qualityIssues,
-        previewUrl: signedPreviewUrl,
+        colorMode: priceCalc.colorMode,
+        duplexMode: priceCalc.duplexMode,
+        qualityStatus: combinedQualityStatus,
+        qualityIssues: allQualityIssues,
+        previewUrl: arrangedPreviewUrl || frontPreviewUrl,
+        frontPreviewUrl,
+        backPreviewUrl,
+        arrangedPreviewUrl,
         dynamicUpiQrDataUrl,
         upiPayLink,
       },

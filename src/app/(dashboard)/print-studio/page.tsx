@@ -28,11 +28,15 @@ import {
   CreditCard,
   QrCode,
   ExternalLink,
+  Eye,
+  LayoutGrid,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { DEFAULT_PRINT_SETTINGS } from '@/lib/print-studio/constants';
+import { DEFAULT_DOCUMENT_LAYOUT_PRESETS } from '@/lib/print-studio/portal-pricing';
 import type {
   PrintDeviceRecord,
+  PrintDocumentLayoutPreset,
   PrintHistoryRecord,
   PrintJobRecord,
   PrintQueueRecord,
@@ -134,6 +138,18 @@ export default function PrintStudioPage() {
   const [adminConfirmed, setAdminConfirmed] = useState(false);
   const [submittingPrint, setSubmittingPrint] = useState(false);
 
+  // Order Inspector / Front+Back Layout & Price Editor Modal
+  const [inspectJob, setInspectJob] = useState<PrintJobRecord | null>(null);
+  const [layoutPresets, setLayoutPresets] = useState<PrintDocumentLayoutPreset[]>(
+    DEFAULT_DOCUMENT_LAYOUT_PRESETS,
+  );
+  const [editPriceInr, setEditPriceInr] = useState('');
+  const [editCopiesCount, setEditCopiesCount] = useState(1);
+  const [editLayoutPreset, setEditLayoutPreset] = useState<PrintDocumentLayoutPreset>(
+    DEFAULT_DOCUMENT_LAYOUT_PRESETS[0],
+  );
+  const [savingOrderEdit, setSavingOrderEdit] = useState(false);
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
@@ -168,8 +184,11 @@ export default function PrintStudioPage() {
         }
         if (portalRes.ok) {
           const pJson = await portalRes.json();
-          if (pJson.settings?.portal_slug && pJson.settings?.portal_enabled) {
-            setPortalSlug(String(pJson.settings.portal_slug));
+          if (pJson.portal?.document_layout_presets) {
+            setLayoutPresets(pJson.portal.document_layout_presets);
+          }
+          if (pJson.portal?.portal_slug && pJson.portal?.portal_enabled) {
+            setPortalSlug(String(pJson.portal.portal_slug));
           } else {
             setPortalSlug(null);
           }
@@ -193,19 +212,118 @@ export default function PrintStudioPage() {
   const filteredJobs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return jobs.filter((j) => {
-      if (jobFilter === 'new' && !['received', 'waiting_customer_confirmation', 'confirmed', 'downloading'].includes(j.status)) return false;
-      if (jobFilter === 'processing' && !['processing', 'printing'].includes(j.status)) return false;
-      if (jobFilter === 'ready' && !['ready_to_print', 'waiting_admin_approval'].includes(j.status)) return false;
+      if (
+        jobFilter === 'new' &&
+        !['received', 'waiting_customer_confirmation', 'confirmed'].includes(j.status) &&
+        j.workflow_stage !== 'uploaded' &&
+        j.workflow_stage !== 'preview_ready'
+      )
+        return false;
+      if (
+        jobFilter === 'processing' &&
+        !['downloading', 'processing'].includes(j.status) &&
+        j.workflow_stage !== 'processing'
+      )
+        return false;
+      if (
+        jobFilter === 'payment_pending' &&
+        j.workflow_stage !== 'payment_pending' &&
+        !['unpaid', 'verification_pending'].includes(j.payment_status ?? '')
+      )
+        return false;
+      if (
+        jobFilter === 'approval_pending' &&
+        j.workflow_stage !== 'approval_pending' &&
+        j.payment_status !== 'cash_pending' &&
+        j.status !== 'waiting_admin_approval'
+      )
+        return false;
+      if (
+        jobFilter === 'approved' &&
+        j.workflow_stage !== 'approved' &&
+        j.status !== 'ready_to_print'
+      )
+        return false;
+      if (
+        jobFilter === 'print_queue' &&
+        j.workflow_stage !== 'print_queue' &&
+        !queueItems.some((qi) => qi.print_job_id === j.id && ['queued', 'paused', 'dispatched', 'spooling'].includes(qi.status))
+      )
+        return false;
+      if (jobFilter === 'printing' && j.status !== 'printing' && j.workflow_stage !== 'printing')
+        return false;
+      if (jobFilter === 'printed' && j.status !== 'printed' && j.workflow_stage !== 'completed')
+        return false;
+      if (
+        jobFilter === 'failed' &&
+        !['failed', 'cancelled'].includes(j.status) &&
+        !['failed', 'rejected', 'cancelled'].includes(j.workflow_stage ?? '')
+      )
+        return false;
       if (jobFilter === 'review' && j.status !== 'needs_manual_review') return false;
-      if (jobFilter === 'printed' && j.status !== 'printed') return false;
-      if (jobFilter === 'failed' && !['failed', 'cancelled'].includes(j.status)) return false;
 
       if (!q) return true;
-      return `${j.job_code} ${j.customer_name} ${j.customer_phone} ${j.original_message_text}`
+      return `${j.job_code} ${j.customer_name} ${j.customer_phone} ${j.service_name ?? ''} ${j.original_message_text}`
         .toLowerCase()
         .includes(q);
     });
-  }, [jobs, jobFilter, searchQuery]);
+  }, [jobs, queueItems, jobFilter, searchQuery]);
+
+  const openInspectOrderModal = (job: PrintJobRecord) => {
+    setInspectJob(job);
+    setEditPriceInr(String(job.estimated_amount_inr ?? 0));
+    setEditCopiesCount(job.copies || 1);
+    const matched =
+      layoutPresets.find((l) => l.id === job.document_layout) ??
+      layoutPresets[0] ??
+      DEFAULT_DOCUMENT_LAYOUT_PRESETS[0];
+    setEditLayoutPreset({ ...matched });
+  };
+
+  const handleSaveOrderEdits = async (recomposeLayout: boolean) => {
+    if (!inspectJob) return;
+    setSavingOrderEdit(true);
+    try {
+      const payload: Record<string, unknown> = {
+        copies: Math.max(1, editCopiesCount),
+      };
+      if (canEditAdmin && editPriceInr.trim() !== '') {
+        const parsed = Number(editPriceInr);
+        if (Number.isFinite(parsed) && parsed >= 0) {
+          payload.estimated_amount_inr = parsed;
+        }
+      }
+      if (recomposeLayout) {
+        payload.action = 'recompose_layout';
+        payload.document_layout = editLayoutPreset.id;
+        payload.layoutPreset = editLayoutPreset;
+      }
+      const res = await fetch(`/api/print-studio/jobs/${inspectJob.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error ?? 'Could not update order');
+        return;
+      }
+      toast.success(
+        recomposeLayout
+          ? 'Re-arranged Front & Back layout PDF cleanly!'
+          : 'Saved order copies & price cleanly',
+      );
+      await loadAll();
+      // Refresh inspected order copy with latest files
+      const detailRes = await fetch(`/api/print-studio/jobs/${inspectJob.id}`, { cache: 'no-store' });
+      if (detailRes.ok) {
+        const det = await detailRes.json();
+        setInspectJob({ ...(det.job ?? inspectJob), files: det.files ?? inspectJob.files });
+      }
+    } finally {
+      setSavingOrderEdit(false);
+    }
+  };
 
   const handleFileUpload = async (file: File | undefined | null) => {
     if (!file) return;
@@ -703,13 +821,16 @@ export default function PrintStudioPage() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap gap-1">
                   {[
-                    { id: 'all', label: 'All' },
-                    { id: 'new', label: 'New' },
+                    { id: 'all', label: 'All Orders' },
+                    { id: 'new', label: 'New Orders' },
                     { id: 'processing', label: 'Processing' },
-                    { id: 'ready', label: 'Ready to Print' },
-                    { id: 'review', label: 'Needs Review' },
-                    { id: 'printed', label: 'Printed' },
-                    { id: 'failed', label: 'Failed' },
+                    { id: 'payment_pending', label: 'Payment Pending' },
+                    { id: 'approval_pending', label: 'Approval Pending' },
+                    { id: 'approved', label: 'Approved' },
+                    { id: 'print_queue', label: 'Print Queue' },
+                    { id: 'printing', label: 'Printing' },
+                    { id: 'printed', label: 'Completed' },
+                    { id: 'failed', label: 'Failed / Rejected' },
                   ].map((f) => {
                     const effective =
                       section === 'completed'
@@ -819,6 +940,15 @@ export default function PrintStudioPage() {
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openInspectOrderModal(job)}
+                              className="h-7 gap-1 text-[11px] border-sky-500/40 text-sky-400 hover:bg-sky-500/10"
+                            >
+                              <Eye className="size-3" /> Order &amp; Layout
+                            </Button>
                             {orig?.signed_url && (
                               <a
                                 href={orig.signed_url}
@@ -1078,6 +1208,311 @@ export default function PrintStudioPage() {
           {section === 'ai_config' && <AiAgentsConfigPanel canEdit={canEditAdmin} />}
         </div>
       </div>
+
+      {/* Order Inspector: Original Front/Back, Arranged Preview, Layout Editor & Price Override */}
+      <Dialog open={Boolean(inspectJob)} onOpenChange={(o) => !o && setInspectJob(null)}>
+        <DialogContent className="max-w-3xl max-h-[92vh] overflow-y-auto text-xs">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <LayoutGrid className="size-4 text-sky-400" />
+              Order Details, Front &amp; Back Arrangement &amp; Price ({inspectJob?.job_code})
+            </DialogTitle>
+            <DialogDescription>
+              Inspect original uploaded files, switch or customize Front &amp; Back layout, adjust price/copies, and approve printing.
+            </DialogDescription>
+          </DialogHeader>
+
+          {inspectJob && (() => {
+            const frontOrig =
+              inspectJob.files?.find((f) => f.file_role === 'original' && f.side === 'front') ??
+              inspectJob.files?.find((f) => f.file_role === 'original');
+            const backOrig = inspectJob.files?.find(
+              (f) => f.file_role === 'original' && f.side === 'back',
+            );
+            const arrangedPreview = inspectJob.files?.find(
+              (f) => f.file_role === 'working' && f.side === 'combined',
+            );
+            const printReadyPdf = inspectJob.files?.find(
+              (f) => f.file_role === 'final_print_ready',
+            );
+
+            return (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 rounded-xl border border-border bg-muted/20 p-3">
+                  <div>
+                    <div className="text-[10px] text-muted-foreground">Customer</div>
+                    <div className="font-semibold">{inspectJob.customer_name || 'Walk-in'}</div>
+                    <div className="text-[10px] text-muted-foreground">{inspectJob.customer_phone}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-muted-foreground">Service</div>
+                    <div className="font-semibold">{inspectJob.service_name || inspectJob.job_type}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-muted-foreground">Workflow &amp; Payment</div>
+                    <div className="font-semibold capitalize">
+                      {(inspectJob.workflow_stage || inspectJob.status).replace(/_/g, ' ')} • {(inspectJob.payment_status || 'unpaid').replace(/_/g, ' ')}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-muted-foreground">Charge (INR)</div>
+                    <div className="font-bold text-emerald-400">
+                      ₹{Number(inspectJob.estimated_amount_inr ?? 0).toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Original Front & Back + Arranged Print Output */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg border border-border bg-card p-2.5 text-center space-y-1.5">
+                    <div className="font-semibold text-[11px]">
+                      {backOrig ? 'Front Side Original' : 'Original Uploaded File'}
+                    </div>
+                    {frontOrig?.signed_url && frontOrig.mime_type.startsWith('image/') ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={frontOrig.signed_url}
+                        alt="Front Side Original"
+                        className="h-36 mx-auto rounded object-contain bg-white"
+                      />
+                    ) : (
+                      <div className="h-36 flex items-center justify-center text-muted-foreground">
+                        {frontOrig?.file_name || 'PDF File'}
+                      </div>
+                    )}
+                    {frontOrig?.signed_url && (
+                      <a
+                        href={frontOrig.signed_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11px] text-primary underline block"
+                      >
+                        Open Original
+                      </a>
+                    )}
+                  </div>
+
+                  {backOrig && (
+                    <div className="rounded-lg border border-border bg-card p-2.5 text-center space-y-1.5">
+                      <div className="font-semibold text-[11px]">Back Side Original</div>
+                      {backOrig.signed_url && backOrig.mime_type.startsWith('image/') ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={backOrig.signed_url}
+                          alt="Back Side Original"
+                          className="h-36 mx-auto rounded object-contain bg-white"
+                        />
+                      ) : (
+                        <div className="h-36 flex items-center justify-center text-muted-foreground">
+                          {backOrig.file_name}
+                        </div>
+                      )}
+                      {backOrig.signed_url && (
+                        <a
+                          href={backOrig.signed_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[11px] text-primary underline block"
+                        >
+                          Open Back Original
+                        </a>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-2.5 text-center space-y-1.5">
+                    <div className="font-semibold text-[11px] text-emerald-400">
+                      Arranged Print Preview
+                    </div>
+                    {arrangedPreview?.signed_url ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={arrangedPreview.signed_url}
+                        alt="Arranged A4 Preview"
+                        className="h-36 mx-auto rounded object-contain bg-white border"
+                      />
+                    ) : (
+                      <div className="h-36 flex items-center justify-center text-muted-foreground">
+                        {printReadyPdf ? 'Print-Ready PDF Generated' : 'Standard Single Page'}
+                      </div>
+                    )}
+                    {printReadyPdf?.signed_url && (
+                      <a
+                        href={printReadyPdf.signed_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11px] text-emerald-400 underline block"
+                      >
+                        Download Arranged PDF
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                {/* Layout Switcher & Positioning Controls (when Front & Back exist) */}
+                {frontOrig && backOrig && (
+                  <div className="rounded-xl border border-sky-500/30 bg-sky-500/5 p-3 space-y-2.5">
+                    <div className="font-bold text-sky-400">
+                      Switch Document Layout or Resize / Reposition
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      <div className="sm:col-span-2">
+                        <Label className="text-[10px]">Layout Preset</Label>
+                        <select
+                          value={editLayoutPreset.id}
+                          onChange={(e) => {
+                            const found = layoutPresets.find((l) => l.id === e.target.value);
+                            if (found) setEditLayoutPreset({ ...found });
+                          }}
+                          className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                        >
+                          {layoutPresets.map((l) => (
+                            <option key={l.id} value={l.id}>
+                              {l.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <Label className="text-[10px]">Arrangement</Label>
+                        <select
+                          value={editLayoutPreset.arrangement}
+                          onChange={(e) =>
+                            setEditLayoutPreset((p) => ({
+                              ...p,
+                              arrangement: e.target.value as 'vertical' | 'horizontal',
+                              orientation: e.target.value === 'horizontal' ? 'landscape' : 'portrait',
+                            }))
+                          }
+                          className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                        >
+                          <option value="vertical">Vertical (Top + Below)</option>
+                          <option value="horizontal">Horizontal (Left + Right)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <Label className="text-[10px]">Scale (%)</Label>
+                        <Input
+                          type="number"
+                          min={40}
+                          max={160}
+                          value={editLayoutPreset.scalePercent}
+                          onChange={(e) =>
+                            setEditLayoutPreset((p) => ({
+                              ...p,
+                              scalePercent: Number(e.target.value),
+                            }))
+                          }
+                          className="mt-1 h-8 text-xs"
+                        />
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => void handleSaveOrderEdits(true)}
+                      disabled={savingOrderEdit}
+                      className="h-7 gap-1 text-[11px]"
+                    >
+                      {savingOrderEdit ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <RefreshCw className="size-3" />
+                      )}
+                      Re-Render Arranged PDF Preview
+                    </Button>
+                  </div>
+                )}
+
+                {/* Edit Copies & Authorized Price Override */}
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 rounded-xl border border-border p-3">
+                  <div>
+                    <Label className="text-[10px]">Copies</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={editCopiesCount}
+                      onChange={(e) => setEditCopiesCount(Number(e.target.value))}
+                      className="mt-1 h-8 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-[10px]">Authorized Total Charge (₹)</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      step="0.5"
+                      disabled={!canEditAdmin}
+                      value={editPriceInr}
+                      onChange={(e) => setEditPriceInr(e.target.value)}
+                      className="mt-1 h-8 text-xs"
+                    />
+                  </div>
+                  <div className="flex items-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleSaveOrderEdits(false)}
+                      disabled={savingOrderEdit}
+                      className="h-8 gap-1 text-xs w-full"
+                    >
+                      <Save className="size-3.5" /> Save Copies &amp; Price
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          <DialogFooter className="flex flex-wrap gap-1.5 sm:justify-between">
+            <div className="flex flex-wrap gap-1.5">
+              {canEditAdmin && inspectJob && inspectJob.payment_status !== 'paid' && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={async () => {
+                    await handlePaymentDecision(inspectJob, 'approve_paid_and_queue');
+                    setInspectJob(null);
+                  }}
+                  className="h-8 gap-1 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                >
+                  <CreditCard className="size-3.5" /> Verify &amp; Queue Print
+                </Button>
+              )}
+              {canEditAdmin && inspectJob && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    await handlePaymentDecision(inspectJob, 'reject');
+                    setInspectJob(null);
+                  }}
+                  className="h-8 text-xs text-rose-400"
+                >
+                  Reject Order
+                </Button>
+              )}
+            </div>
+            {inspectJob && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  const j = inspectJob;
+                  setInspectJob(null);
+                  openPrintSettingsModal(j);
+                }}
+                className="h-8 gap-1 text-xs"
+              >
+                <Printer className="size-3.5" /> Open Print Dialog
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Professional Print Settings & Admin Confirmation Dialog */}
       <Dialog open={Boolean(printModalJob)} onOpenChange={(o) => !o && setPrintModalJob(null)}>

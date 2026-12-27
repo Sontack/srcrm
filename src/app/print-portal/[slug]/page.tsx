@@ -13,9 +13,22 @@ import {
   Clock,
   AlertTriangle,
   RefreshCw,
+  FileText,
+  Image as ImageIcon,
+  IdCard,
+  Camera,
 } from 'lucide-react';
 import { useParams } from 'next/navigation';
-import { calculatePrintOrderEstimate, DEFAULT_PORTAL_PRICING } from '@/lib/print-studio/portal-pricing';
+import type {
+  PrintDocumentLayoutPreset,
+  PrintServiceCatalogItem,
+} from '@/types';
+import {
+  calculateCatalogOrderPrice,
+  DEFAULT_DOCUMENT_LAYOUT_PRESETS,
+  DEFAULT_PORTAL_PRICING,
+  DEFAULT_SERVICE_CATALOG,
+} from '@/lib/print-studio/portal-pricing';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -31,29 +44,43 @@ interface PortalMeta {
   allowedFormats?: string[];
   onlinePaymentEnabled?: boolean;
   cashPaymentEnabled?: boolean;
+  paymentQrEnabled?: boolean;
+  paymentInstructions?: string;
   paymentGatewayProvider?: 'none' | 'static_qr' | 'razorpay';
   razorpayKeyId?: string | null;
   upiId?: string | null;
   upiPayeeName?: string | null;
   paymentQrUrl?: string | null;
   pricing?: typeof DEFAULT_PORTAL_PRICING;
+  serviceCatalog?: PrintServiceCatalogItem[];
+  documentLayoutPresets?: PrintDocumentLayoutPreset[];
 }
 
 interface SubmittedOrder {
   id: string;
   jobCode: string;
   statusToken: string;
+  serviceName?: string;
+  documentLayout?: string;
+  frontBackRequired?: boolean;
   estimatedAmountInr: number;
+  breakdownLabel?: string;
   pageCount: number;
   copies: number;
   paperSize: string;
   colorMode: string;
+  duplexMode?: string;
   qualityStatus: string;
   qualityIssues: string[];
   previewUrl: string | null;
+  frontPreviewUrl?: string | null;
+  backPreviewUrl?: string | null;
+  arrangedPreviewUrl?: string | null;
   dynamicUpiQrDataUrl: string | null;
   upiPayLink: string | null;
 }
+
+type PortalServiceGroup = 'xerox' | 'id_front_back' | 'photo' | 'passport' | 'color_doc';
 
 export default function PublicCustomerPrintPortalPage() {
   const params = useParams<{ slug: string }>();
@@ -62,19 +89,27 @@ export default function PublicCustomerPrintPortalPage() {
   const [meta, setMeta] = useState<PortalMeta | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Step 1: Upload Form
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
-  const [localPreview, setLocalPreview] = useState<string | null>(null);
+  const frontRef = useRef<HTMLInputElement>(null);
+  const backRef = useRef<HTMLInputElement>(null);
+
+  const [serviceGroup, setServiceGroup] = useState<PortalServiceGroup>('xerox');
+  const [selectedServiceId, setSelectedServiceId] = useState<string>('xerox_a4_bw');
+  const [selectedLayoutId, setSelectedLayoutId] = useState<string>('small_voter_vertical');
+  const [customArrange, setCustomArrange] = useState<'preset' | 'vertical' | 'horizontal'>('preset');
+
+  const [frontFile, setFrontFile] = useState<File | null>(null);
+  const [frontPreview, setFrontPreview] = useState<string | null>(null);
+  const [backFile, setBackFile] = useState<File | null>(null);
+  const [backPreview, setBackPreview] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<string | null>(null);
+
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
-  const [serviceType, setServiceType] = useState<'document' | 'passport_photo' | 'photo'>('document');
   const [paperSize, setPaperSize] = useState('A4');
-  const [colorMode, setColorMode] = useState<'color' | 'grayscale' | 'bw'>('color');
+  const [duplexMode, setDuplexMode] = useState<'single' | 'double'>('single');
   const [copies, setCopies] = useState(1);
   const [submitting, setSubmitting] = useState(false);
 
-  // Step 2: Created Order & Payment / Status
   const [order, setOrder] = useState<SubmittedOrder | null>(null);
   const [utrReference, setUtrReference] = useState('');
   const [paying, setPaying] = useState(false);
@@ -101,46 +136,174 @@ export default function PublicCustomerPrintPortalPage() {
     void loadPortal();
   }, [loadPortal]);
 
-  const estimatedTotal = useMemo(() => {
-    return calculatePrintOrderEstimate({
-      serviceType,
+  const catalog = useMemo(
+    () =>
+      meta?.serviceCatalog && meta.serviceCatalog.length > 0
+        ? meta.serviceCatalog
+        : DEFAULT_SERVICE_CATALOG,
+    [meta?.serviceCatalog],
+  );
+
+  const layouts = useMemo(
+    () =>
+      meta?.documentLayoutPresets && meta.documentLayoutPresets.length > 0
+        ? meta.documentLayoutPresets
+        : DEFAULT_DOCUMENT_LAYOUT_PRESETS,
+    [meta?.documentLayoutPresets],
+  );
+
+  // Filter catalog cleanly by separated service group
+  const servicesInGroup = useMemo(() => {
+    if (serviceGroup === 'xerox') {
+      return catalog.filter((s) => s.category === 'document_xerox');
+    }
+    if (serviceGroup === 'id_front_back') {
+      return catalog.filter((s) => s.category === 'id_card_layout' || s.requiresFrontBack);
+    }
+    if (serviceGroup === 'photo') {
+      return catalog.filter((s) => s.category === 'photo_printing');
+    }
+    if (serviceGroup === 'passport') {
+      return catalog.filter((s) => s.category === 'passport_photo');
+    }
+    return catalog.filter((s) => s.category === 'color_document' || s.category === 'custom');
+  }, [catalog, serviceGroup]);
+
+  const activeService = useMemo(
+    () =>
+      servicesInGroup.find((s) => s.id === selectedServiceId) ??
+      servicesInGroup[0] ??
+      catalog[0],
+    [servicesInGroup, selectedServiceId, catalog],
+  );
+
+  const activeLayout = useMemo(() => {
+    const chosen =
+      layouts.find((l) => l.id === selectedLayoutId) ??
+      layouts.find((l) => l.id === activeService?.defaultLayoutId) ??
+      layouts[0];
+    if (!chosen) return null;
+    if (customArrange === 'vertical' || customArrange === 'horizontal') {
+      return {
+        ...chosen,
+        arrangement: customArrange,
+        orientation: customArrange === 'horizontal' ? ('landscape' as const) : ('portrait' as const),
+      };
+    }
+    return chosen;
+  }, [layouts, selectedLayoutId, activeService?.defaultLayoutId, customArrange]);
+
+  const switchServiceGroup = (group: PortalServiceGroup) => {
+    setServiceGroup(group);
+    setValidationError(null);
+    const matching = catalog.filter((s) => {
+      if (group === 'xerox') return s.category === 'document_xerox';
+      if (group === 'id_front_back') return s.category === 'id_card_layout' || s.requiresFrontBack;
+      if (group === 'photo') return s.category === 'photo_printing';
+      if (group === 'passport') return s.category === 'passport_photo';
+      return s.category === 'color_document' || s.category === 'custom';
+    });
+    if (matching[0]) {
+      setSelectedServiceId(matching[0].id);
+      setPaperSize(matching[0].paperSize);
+      setCopies(Math.max(1, matching[0].minQuantity || 1));
+      if (matching[0].defaultLayoutId) setSelectedLayoutId(matching[0].defaultLayoutId);
+    }
+    if (group !== 'id_front_back') {
+      setBackFile(null);
+      setBackPreview(null);
+    }
+  };
+
+  const priceCalc = useMemo(() => {
+    const st: 'document' | 'passport_photo' | 'photo' =
+      serviceGroup === 'passport'
+        ? 'passport_photo'
+        : serviceGroup === 'photo'
+          ? 'photo'
+          : 'document';
+    return calculateCatalogOrderPrice({
+      service: activeService,
+      serviceType: st,
       pageCount: 1,
       copies,
-      colorMode,
+      duplexMode,
+      colorMode: serviceGroup === 'xerox' ? 'bw' : activeService?.colorMode ?? 'color',
       paperSize,
       pricing: meta?.pricing ?? DEFAULT_PORTAL_PRICING,
     });
-  }, [serviceType, copies, colorMode, paperSize, meta?.pricing]);
+  }, [activeService, serviceGroup, copies, duplexMode, paperSize, meta?.pricing]);
 
-  const onFilePick = (picked: File | null | undefined) => {
+  const pickSideFile = (side: 'front' | 'back', picked: File | null | undefined) => {
     if (!picked) return;
-    setFile(picked);
-    if (picked.type.startsWith('image/')) {
-      setLocalPreview(URL.createObjectURL(picked));
+    setValidationError(null);
+    const previewUrl = picked.type.startsWith('image/') ? URL.createObjectURL(picked) : null;
+    if (side === 'front') {
+      setFrontFile(picked);
+      setFrontPreview(previewUrl);
     } else {
-      setLocalPreview(null);
+      setBackFile(picked);
+      setBackPreview(previewUrl);
     }
   };
 
   const handleSubmitUpload = async () => {
-    if (!file) {
-      toast.error('Please upload a PDF or photo file.');
+    const frontBackRequired = Boolean(
+      serviceGroup === 'id_front_back' || activeService?.requiresFrontBack,
+    );
+
+    if (!frontFile) {
+      const msg = frontBackRequired
+        ? 'Please upload the Front Side image or PDF first.'
+        : 'Please upload a PDF or image file.';
+      setValidationError(msg);
+      toast.error(msg);
       return;
     }
+
+    if (frontBackRequired && !backFile) {
+      const msg =
+        'Back Side upload is mandatory for this Front & Back document layout. Please upload the Back Side image/PDF separately.';
+      setValidationError(msg);
+      toast.error(msg);
+      return;
+    }
+
     if (!customerName.trim() || !customerPhone.trim()) {
-      toast.error('Enter your name and WhatsApp / mobile number.');
+      const msg = 'Enter your Full Name and Mobile / WhatsApp Number.';
+      setValidationError(msg);
+      toast.error(msg);
       return;
     }
+
+    setValidationError(null);
     setSubmitting(true);
     try {
       const fd = new FormData();
-      fd.append('file', file);
+      fd.append('frontFile', frontFile);
+      if (backFile) fd.append('backFile', backFile);
       fd.append('customerName', customerName.trim());
       fd.append('customerPhone', customerPhone.trim());
-      fd.append('serviceType', serviceType);
+      fd.append('serviceId', activeService?.id || '');
+      fd.append(
+        'serviceType',
+        serviceGroup === 'passport'
+          ? 'passport_photo'
+          : serviceGroup === 'photo'
+            ? 'photo'
+            : 'document',
+      );
       fd.append('paperSize', paperSize);
-      fd.append('colorMode', colorMode);
-      fd.append('copies', String(copies));
+      fd.append('colorMode', serviceGroup === 'xerox' ? 'bw' : activeService?.colorMode || 'color');
+      fd.append('duplexMode', duplexMode);
+      fd.append('copies', String(Math.max(copies, activeService?.minQuantity || 1)));
+      if (frontBackRequired && activeLayout) {
+        fd.append('frontBackRequired', 'true');
+        fd.append('documentLayout', activeLayout.id);
+        if (customArrange !== 'preset') {
+          fd.append('customArrangement', customArrange);
+        }
+      }
 
       const res = await fetch(`/api/print-portal/${encodeURIComponent(slug)}`, {
         method: 'POST',
@@ -148,6 +311,7 @@ export default function PublicCustomerPrintPortalPage() {
       });
       const data = await res.json();
       if (!res.ok) {
+        setValidationError(data.error ?? 'Upload failed');
         toast.error(data.error ?? 'Upload failed');
         return;
       }
@@ -241,11 +405,14 @@ export default function PublicCustomerPrintPortalPage() {
         return;
       }
 
-      // Dynamically load official Razorpay checkout script
       const script = document.createElement('script');
       script.src = 'https://checkout.razorpay.com/v1/checkout.js';
       script.onload = () => {
-        const Rzp = (window as unknown as { Razorpay?: new (opts: Record<string, unknown>) => { open: () => void } }).Razorpay;
+        const Rzp = (
+          window as unknown as {
+            Razorpay?: new (opts: Record<string, unknown>) => { open: () => void };
+          }
+        ).Razorpay;
         if (!Rzp) {
           toast.error('Could not load Razorpay Checkout');
           return;
@@ -305,11 +472,20 @@ export default function PublicCustomerPrintPortalPage() {
         <div className="max-w-md w-full rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center space-y-3">
           <AlertTriangle className="size-8 text-amber-400 mx-auto" />
           <h1 className="text-lg font-bold">{meta?.title || 'Print Studio Portal'}</h1>
-          <p className="text-xs text-slate-400">{meta?.message || 'Portal unavailable right now.'}</p>
+          <p className="text-xs text-slate-400">
+            {meta?.message || 'Portal unavailable right now.'}
+          </p>
         </div>
       </div>
     );
   }
+
+  const hasColorDocs = catalog.some((s) => s.category === 'color_document' || s.category === 'custom');
+  const hasPassport = catalog.some((s) => s.category === 'passport_photo');
+  const hasIdLayout = catalog.some((s) => s.category === 'id_card_layout' || s.requiresFrontBack);
+  const frontBackRequired = Boolean(
+    serviceGroup === 'id_front_back' || activeService?.requiresFrontBack,
+  );
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 py-8 px-4">
@@ -317,7 +493,7 @@ export default function PublicCustomerPrintPortalPage() {
         {/* Header */}
         <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 text-center space-y-1.5">
           <Badge variant="outline" className="border-emerald-500/40 text-emerald-400 text-[11px]">
-            Direct Customer Upload Portal
+            Customer Print &amp; Photo Upload Portal
           </Badge>
           <h1 className="text-xl font-bold text-white">{meta.title}</h1>
           <p className="text-xs text-slate-400">{meta.welcomeText}</p>
@@ -325,7 +501,7 @@ export default function PublicCustomerPrintPortalPage() {
 
         {!order ? (
           /* Upload & Print Options Card */
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-4 text-xs">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-5 text-xs">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <Label className="text-xs text-slate-300">Your Full Name *</Label>
@@ -347,35 +523,130 @@ export default function PublicCustomerPrintPortalPage() {
               </div>
             </div>
 
+            {/* Clearly Separated Service Categories */}
             <div>
-              <Label className="text-xs text-slate-300">Select Print Service</Label>
-              <div className="grid grid-cols-3 gap-2 mt-1.5">
-                {[
-                  { id: 'document', label: 'Document Print' },
-                  { id: 'passport_photo', label: 'Passport Photo' },
-                  { id: 'photo', label: 'Photo Print' },
-                ].map((opt) => (
+              <Label className="text-xs text-slate-300">1. Choose Service Category</Label>
+              <div className="grid grid-cols-2 gap-2 mt-1.5 sm:grid-cols-3">
+                <button
+                  type="button"
+                  onClick={() => switchServiceGroup('xerox')}
+                  className={`rounded-xl border p-2.5 text-left transition-colors ${
+                    serviceGroup === 'xerox'
+                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
+                      : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                  }`}
+                >
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <FileText className="size-3.5" /> A. Document Xerox
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">Black &amp; White Only</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => switchServiceGroup('photo')}
+                  className={`rounded-xl border p-2.5 text-left transition-colors ${
+                    serviceGroup === 'photo'
+                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
+                      : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                  }`}
+                >
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <ImageIcon className="size-3.5" /> B. Photo Printing
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">Colour 4×6, 5×7, A4</div>
+                </button>
+
+                {hasIdLayout && (
                   <button
-                    key={opt.id}
                     type="button"
-                    onClick={() => {
-                      setServiceType(opt.id as 'document' | 'passport_photo' | 'photo');
-                      if (opt.id === 'passport_photo') setPaperSize('4x6');
-                      else if (opt.id === 'document') setPaperSize('A4');
-                    }}
-                    className={`rounded-xl border py-2.5 px-2 text-xs font-semibold transition-colors ${
-                      serviceType === opt.id
+                    onClick={() => switchServiceGroup('id_front_back')}
+                    className={`rounded-xl border p-2.5 text-left transition-colors ${
+                      serviceGroup === 'id_front_back'
                         ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
                         : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
                     }`}
                   >
-                    {opt.label}
+                    <div className="font-semibold flex items-center gap-1.5">
+                      <IdCard className="size-3.5" /> Front &amp; Back Card
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">Voter / Aadhaar on A4</div>
                   </button>
-                ))}
+                )}
+
+                {hasPassport && (
+                  <button
+                    type="button"
+                    onClick={() => switchServiceGroup('passport')}
+                    className={`rounded-xl border p-2.5 text-left transition-colors ${
+                      serviceGroup === 'passport'
+                        ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
+                        : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    <div className="font-semibold flex items-center gap-1.5">
+                      <Camera className="size-3.5" /> Passport Photo
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">4×6 / A4 Sheet</div>
+                  </button>
+                )}
+
+                {hasColorDocs && (
+                  <button
+                    type="button"
+                    onClick={() => switchServiceGroup('color_doc')}
+                    className={`rounded-xl border p-2.5 text-left transition-colors ${
+                      serviceGroup === 'color_doc'
+                        ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
+                        : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    <div className="font-semibold">Colour Document</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">Full Colour Print</div>
+                  </button>
+                )}
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            {/* Specific Enabled Plan inside Selected Group */}
+            {servicesInGroup.length > 0 && (
+              <div>
+                <Label className="text-xs text-slate-300">2. Select Specific Size / Plan</Label>
+                <div className="grid grid-cols-1 gap-2 mt-1.5 sm:grid-cols-2">
+                  {servicesInGroup.map((svc) => (
+                    <button
+                      key={svc.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedServiceId(svc.id);
+                        setPaperSize(svc.paperSize);
+                        setCopies(Math.max(1, svc.minQuantity || 1));
+                        if (svc.defaultLayoutId) setSelectedLayoutId(svc.defaultLayoutId);
+                      }}
+                      className={`rounded-xl border p-2.5 text-left transition-colors flex items-center justify-between gap-2 ${
+                        activeService?.id === svc.id
+                          ? 'border-sky-400 bg-sky-500/15 text-white'
+                          : 'border-slate-700 bg-slate-950 text-slate-300'
+                      }`}
+                    >
+                      <div>
+                        <div className="font-semibold">{svc.name}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {svc.paperSize} • {svc.colorMode === 'bw' ? 'B&W Only' : 'Colour'}
+                          {svc.minQuantity > 1 ? ` • Min ${svc.minQuantity}` : ''}
+                        </div>
+                      </div>
+                      <Badge variant="outline" className="border-emerald-500/40 text-emerald-300 shrink-0">
+                        ₹{svc.pricePerUnitInr}
+                      </Badge>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Service-Specific Options (Never mixes Document Xerox with Photo Colour Options!) */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               <div>
                 <Label className="text-xs text-slate-300">Paper Size</Label>
                 <select
@@ -383,32 +654,51 @@ export default function PublicCustomerPrintPortalPage() {
                   onChange={(e) => setPaperSize(e.target.value)}
                   className="mt-1 h-9 w-full rounded-md border border-slate-700 bg-slate-950 px-2 text-xs"
                 >
-                  <option value="A4">A4</option>
-                  <option value="Legal">Legal</option>
-                  <option value="A3">A3</option>
-                  <option value="4x6">4×6 Photo Sheet</option>
-                  <option value="5x7">5×7 Photo</option>
+                  {(activeService?.allowedPaperSizes?.length
+                    ? activeService.allowedPaperSizes
+                    : [activeService?.paperSize || 'A4']
+                  ).map((sz) => (
+                    <option key={sz} value={sz}>
+                      {sz}
+                    </option>
+                  ))}
                 </select>
               </div>
-              <div>
-                <Label className="text-xs text-slate-300">Print Colour</Label>
-                <select
-                  value={colorMode}
-                  onChange={(e) => setColorMode(e.target.value as 'color' | 'grayscale' | 'bw')}
-                  className="mt-1 h-9 w-full rounded-md border border-slate-700 bg-slate-950 px-2 text-xs"
-                >
-                  <option value="color">Colour</option>
-                  <option value="bw">Black &amp; White</option>
-                  <option value="grayscale">Grayscale</option>
-                </select>
-              </div>
+
+              {serviceGroup === 'xerox' ? (
+                <div>
+                  <Label className="text-xs text-slate-300">Print Sides (B&amp;W Only)</Label>
+                  <select
+                    value={duplexMode}
+                    onChange={(e) =>
+                      setDuplexMode(e.target.value === 'double' ? 'double' : 'single')
+                    }
+                    className="mt-1 h-9 w-full rounded-md border border-slate-700 bg-slate-950 px-2 text-xs"
+                  >
+                    <option value="single">Single-Sided (B&amp;W)</option>
+                    {activeService?.allowDoubleSided && (
+                      <option value="double">Double-Sided (B&amp;W)</option>
+                    )}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <Label className="text-xs text-slate-300">Colour Mode</Label>
+                  <div className="mt-1 h-9 flex items-center rounded-md border border-slate-800 bg-slate-950/60 px-2.5 text-slate-300">
+                    {activeService?.colorMode === 'bw'
+                      ? 'Black & White'
+                      : 'Full Colour Printing'}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <Label className="text-xs text-slate-300">
-                  {serviceType === 'passport_photo' ? 'Sheets' : 'Copies'}
+                  {serviceGroup === 'passport' ? 'Sheets' : 'Copies'}
                 </Label>
                 <Input
                   type="number"
-                  min={1}
+                  min={activeService?.minQuantity || 1}
                   max={200}
                   value={copies}
                   onChange={(e) => setCopies(Number(e.target.value))}
@@ -417,56 +707,268 @@ export default function PublicCustomerPrintPortalPage() {
               </div>
             </div>
 
-            {/* File Dropzone & Preview */}
-            <div
-              onClick={() => fileRef.current?.click()}
-              className="rounded-xl border-2 border-dashed border-slate-700 bg-slate-950/70 p-6 text-center cursor-pointer hover:border-emerald-500/60 transition-colors space-y-2"
-            >
-              {file ? (
-                <div className="space-y-2">
-                  <FileCheck2 className="size-8 text-emerald-400 mx-auto" />
-                  <div className="font-semibold text-white">
-                    {file.name} ({(file.size / 1024).toFixed(0)} KB)
-                  </div>
-                  {localPreview && (
-                    /* eslint-disable-next-line @next/next/no-img-element */
-                    <img
-                      src={localPreview}
-                      alt="Uploaded Preview"
-                      className="max-h-48 mx-auto rounded-lg border border-slate-700 object-contain"
-                    />
-                  )}
-                  <div className="text-[11px] text-slate-400">Tap to choose a different file</div>
+            {/* Front & Back Document Layout Preset Selector */}
+            {frontBackRequired && (
+              <div className="rounded-xl border border-sky-500/30 bg-sky-500/5 p-3.5 space-y-3">
+                <div className="font-semibold text-sky-300">
+                  Front &amp; Back A4 Page Layout Preset
                 </div>
-              ) : (
-                <>
-                  <Upload className="size-8 text-emerald-400 mx-auto" />
-                  <div className="font-semibold text-white">
-                    Tap to Upload PDF, Scan, or Photo
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    Supported: PDF, JPG, PNG, WebP • Max {meta.maxFileSizeMb ?? 20} MB
-                  </div>
-                </>
-              )}
-              <input
-                ref={fileRef}
-                type="file"
-                accept=".pdf,.jpg,.jpeg,.png,.webp"
-                onChange={(e) => onFilePick(e.target.files?.[0])}
-                className="hidden"
-              />
-            </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {layouts.map((l) => (
+                    <button
+                      key={l.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedLayoutId(l.id);
+                        setCustomArrange('preset');
+                      }}
+                      className={`rounded-lg border p-2 text-left text-[11px] ${
+                        selectedLayoutId === l.id
+                          ? 'border-sky-400 bg-sky-500/15 text-white'
+                          : 'border-slate-700 bg-slate-950 text-slate-300'
+                      }`}
+                    >
+                      <div className="font-semibold">{l.name}</div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">{l.description}</div>
+                    </button>
+                  ))}
+                </div>
 
-            {/* Clear Estimate */}
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 flex items-center justify-between">
-              <div>
-                <div className="font-semibold text-emerald-300">Estimated Starting Charge</div>
-                <div className="text-[11px] text-slate-400">
-                  Final total adjusts automatically if a PDF contains multiple pages.
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="text-slate-400">Custom Arrangement Override:</span>
+                  {[
+                    { id: 'preset', label: 'Use Preset Default' },
+                    { id: 'vertical', label: 'Vertical (Top + Bottom)' },
+                    { id: 'horizontal', label: 'Horizontal (Left + Right)' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        setCustomArrange(opt.id as 'preset' | 'vertical' | 'horizontal')
+                      }
+                      className={`rounded-md border px-2 py-1 ${
+                        customArrange === opt.id
+                          ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300'
+                          : 'border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
               </div>
-              <div className="text-lg font-bold text-white">₹{estimatedTotal.toFixed(2)}</div>
+            )}
+
+            {/* File Upload(s): Mandatory Split Front + Back OR Single Upload */}
+            {frontBackRequired ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {/* Mandatory Front Side */}
+                  <div
+                    onClick={() => frontRef.current?.click()}
+                    className={`rounded-xl border-2 border-dashed p-4 text-center cursor-pointer transition-colors space-y-2 ${
+                      frontFile
+                        ? 'border-emerald-500/60 bg-emerald-500/5'
+                        : 'border-slate-700 bg-slate-950/70 hover:border-sky-400'
+                    }`}
+                  >
+                    <Badge variant="outline" className="text-[10px] border-sky-500/40 text-sky-300">
+                      1. FRONT SIDE (Required) *
+                    </Badge>
+                    {frontFile ? (
+                      <>
+                        {frontPreview && (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={frontPreview}
+                            alt="Front Side"
+                            className="h-28 mx-auto rounded border border-slate-700 object-contain"
+                          />
+                        )}
+                        <div className="font-semibold text-white truncate">{frontFile.name}</div>
+                        <div className="text-[10px] text-slate-400">Tap to replace Front Side</div>
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="size-6 text-sky-400 mx-auto" />
+                        <div className="font-semibold text-white">Upload Front Side</div>
+                        <div className="text-[10px] text-slate-400">JPG, PNG, WebP or PDF</div>
+                      </>
+                    )}
+                    <input
+                      ref={frontRef}
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png,.webp"
+                      onChange={(e) => pickSideFile('front', e.target.files?.[0])}
+                      className="hidden"
+                    />
+                  </div>
+
+                  {/* Mandatory Back Side */}
+                  <div
+                    onClick={() => backRef.current?.click()}
+                    className={`rounded-xl border-2 border-dashed p-4 text-center cursor-pointer transition-colors space-y-2 ${
+                      backFile
+                        ? 'border-emerald-500/60 bg-emerald-500/5'
+                        : frontFile
+                          ? 'border-amber-500/70 bg-amber-500/5 hover:border-amber-400'
+                          : 'border-slate-700 bg-slate-950/70 hover:border-sky-400'
+                    }`}
+                  >
+                    <Badge variant="outline" className="text-[10px] border-amber-500/40 text-amber-300">
+                      2. BACK SIDE (Mandatory) *
+                    </Badge>
+                    {backFile ? (
+                      <>
+                        {backPreview && (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={backPreview}
+                            alt="Back Side"
+                            className="h-28 mx-auto rounded border border-slate-700 object-contain"
+                          />
+                        )}
+                        <div className="font-semibold text-white truncate">{backFile.name}</div>
+                        <div className="text-[10px] text-slate-400">Tap to replace Back Side</div>
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="size-6 text-amber-400 mx-auto" />
+                        <div className="font-semibold text-white">Upload Back Side</div>
+                        <div className="text-[10px] text-amber-300/90">
+                          Required separately (never duplicated from Front)
+                        </div>
+                      </>
+                    )}
+                    <input
+                      ref={backRef}
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png,.webp"
+                      onChange={(e) => pickSideFile('back', e.target.files?.[0])}
+                      className="hidden"
+                    />
+                  </div>
+                </div>
+
+                {/* Live Pre-Submission A4 Print Arrangement Preview */}
+                {activeLayout && (
+                  <div className="rounded-xl border border-slate-700 bg-slate-950 p-3 space-y-2">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-slate-200">
+                        Live {activeLayout.paperSize} Arrangement Preview (
+                        {activeLayout.arrangement === 'horizontal'
+                          ? 'Left + Right Side-by-Side'
+                          : 'Top + Bottom Vertical'}
+                        )
+                      </span>
+                      <Badge variant="outline" className="text-[10px]">
+                        No Stretch • Exact Proportions
+                      </Badge>
+                    </div>
+                    <div
+                      className={`mx-auto rounded-lg bg-white p-3 border border-slate-300 text-slate-800 ${
+                        activeLayout.arrangement === 'horizontal'
+                          ? 'max-w-md grid grid-cols-2 gap-3 aspect-[297/210] items-center'
+                          : 'max-w-[230px] flex flex-col justify-start gap-3 aspect-[210/297]'
+                      }`}
+                    >
+                      <div className="rounded border border-slate-300 bg-slate-50 p-1.5 flex flex-col items-center justify-center min-h-[78px]">
+                        {frontPreview ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={frontPreview}
+                            alt="Arranged Front Preview"
+                            className="max-h-20 w-full object-contain"
+                          />
+                        ) : (
+                          <span className="text-[10px] text-slate-400">
+                            {frontFile ? frontFile.name : 'Front Side Slot'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="rounded border border-slate-300 bg-slate-50 p-1.5 flex flex-col items-center justify-center min-h-[78px]">
+                        {backPreview ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={backPreview}
+                            alt="Arranged Back Preview"
+                            className="max-h-20 w-full object-contain"
+                          />
+                        ) : (
+                          <span className="text-[10px] text-amber-600">
+                            {backFile ? backFile.name : 'Back Side Slot (Required)'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Standard Single File Upload */
+              <div
+                onClick={() => frontRef.current?.click()}
+                className="rounded-xl border-2 border-dashed border-slate-700 bg-slate-950/70 p-6 text-center cursor-pointer hover:border-emerald-500/60 transition-colors space-y-2"
+              >
+                {frontFile ? (
+                  <div className="space-y-2">
+                    <FileCheck2 className="size-8 text-emerald-400 mx-auto" />
+                    <div className="font-semibold text-white">
+                      {frontFile.name} ({(frontFile.size / 1024).toFixed(0)} KB)
+                    </div>
+                    {frontPreview && (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={frontPreview}
+                        alt="Uploaded Preview"
+                        className="max-h-48 mx-auto rounded-lg border border-slate-700 object-contain"
+                      />
+                    )}
+                    <div className="text-[11px] text-slate-400">Tap to choose a different file</div>
+                  </div>
+                ) : (
+                  <>
+                    <Upload className="size-8 text-emerald-400 mx-auto" />
+                    <div className="font-semibold text-white">
+                      Tap to Upload {serviceGroup === 'photo' || serviceGroup === 'passport' ? 'Photo Image' : 'PDF or Scanned Document'}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Supported: PDF, JPG, PNG, WebP • Max {meta.maxFileSizeMb ?? 20} MB
+                    </div>
+                  </>
+                )}
+                <input
+                  ref={frontRef}
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,.webp"
+                  onChange={(e) => pickSideFile('front', e.target.files?.[0])}
+                  className="hidden"
+                />
+              </div>
+            )}
+
+            {validationError && (
+              <div className="rounded-xl border border-rose-500/50 bg-rose-500/10 px-3.5 py-2.5 text-rose-200 flex items-center gap-2">
+                <AlertTriangle className="size-4 shrink-0 text-rose-400" />
+                <span>{validationError}</span>
+              </div>
+            )}
+
+            {/* Clear Calculated Total Charge */}
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 flex items-center justify-between gap-2">
+              <div>
+                <div className="font-semibold text-emerald-300">Estimated Printable Charge</div>
+                <div className="text-[11px] text-slate-300">{priceCalc.breakdownLabel}</div>
+                {!frontBackRequired && (
+                  <div className="text-[10px] text-slate-400">
+                    Multi-page PDFs adjust total automatically from exact PDF page count.
+                  </div>
+                )}
+              </div>
+              <div className="text-xl font-bold text-white shrink-0">
+                ₹{priceCalc.totalInr.toFixed(2)}
+              </div>
             </div>
 
             <Button
@@ -477,15 +979,15 @@ export default function PublicCustomerPrintPortalPage() {
             >
               {submitting ? (
                 <>
-                  <Loader2 className="size-4 animate-spin mr-2" /> Uploading &amp; Verifying File...
+                  <Loader2 className="size-4 animate-spin mr-2" /> Preparing Print Layout &amp; Preview...
                 </>
               ) : (
-                'Upload File & Continue to Payment'
+                'Preview & Continue to Payment'
               )}
             </Button>
           </div>
         ) : (
-          /* Order Created: Payment Selection & Live Job Tracking */
+          /* Order Created: Server-Composed Preview, Payment Selection & Live Tracking */
           <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
               <div>
@@ -510,22 +1012,43 @@ export default function PublicCustomerPrintPortalPage() {
 
             <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
               <div>
-                <div className="text-slate-400">Pages</div>
-                <div className="font-semibold">{order.pageCount} page(s)</div>
+                <div className="text-slate-400">Service</div>
+                <div className="font-semibold truncate">{order.serviceName || 'Print'}</div>
               </div>
               <div>
-                <div className="text-slate-400">Copies</div>
-                <div className="font-semibold">{order.copies}× ({order.paperSize})</div>
+                <div className="text-slate-400">Copies &amp; Paper</div>
+                <div className="font-semibold">
+                  {order.copies}× ({order.paperSize}, {order.colorMode.toUpperCase()})
+                </div>
               </div>
               <div>
                 <div className="text-slate-400">Exact Payable</div>
-                <div className="font-bold text-emerald-400">₹{order.estimatedAmountInr.toFixed(2)}</div>
+                <div className="font-bold text-emerald-400">
+                  ₹{order.estimatedAmountInr.toFixed(2)}
+                </div>
               </div>
               <div>
                 <div className="text-slate-400">Payment Status</div>
-                <div className="font-semibold capitalize">{liveStatus?.payment_status || 'unpaid'}</div>
+                <div className="font-semibold capitalize">
+                  {(liveStatus?.payment_status || 'unpaid').replace(/_/g, ' ')}
+                </div>
               </div>
             </div>
+
+            {/* Arranged A4 Preview (Server-rendered) */}
+            {order.arrangedPreviewUrl && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 space-y-2 text-center">
+                <div className="font-semibold text-sky-300">
+                  Arranged Print Output Preview ({order.documentLayout})
+                </div>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={order.arrangedPreviewUrl}
+                  alt="Arranged Front & Back Print Preview"
+                  className="max-h-72 mx-auto rounded border border-slate-700 bg-white object-contain"
+                />
+              </div>
+            )}
 
             {order.qualityIssues.length > 0 && (
               <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-amber-200 space-y-1">
@@ -556,7 +1079,7 @@ export default function PublicCustomerPrintPortalPage() {
                     : 'Payment Verification Pending'}
                 </div>
                 <p className="text-slate-300">
-                  Tell your Order ID <strong>{order.jobCode}</strong> at the counter. Printing starts only after the shop operator verifies payment and approves the job.
+                  Show Order ID <strong>{order.jobCode}</strong> at the counter. Printing starts only after shop verification and approval.
                 </p>
               </div>
             ) : (
@@ -582,28 +1105,35 @@ export default function PublicCustomerPrintPortalPage() {
                         </Button>
                       )}
 
-                      {(order.dynamicUpiQrDataUrl || meta.paymentQrUrl) && (
-                        <div className="rounded-xl bg-white p-3 text-center text-slate-900 space-y-1.5">
-                          <div className="text-[11px] font-bold flex items-center justify-center gap-1">
-                            <QrCode className="size-3.5" /> Scan Shop UPI QR (₹{order.estimatedAmountInr.toFixed(2)})
-                          </div>
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={meta.paymentQrUrl || order.dynamicUpiQrDataUrl || ''}
-                            alt="Shop Payment QR Code"
-                            className="size-44 mx-auto object-contain"
-                          />
-                          {meta.upiId && (
-                            <div className="text-[11px] font-mono font-semibold text-emerald-700">
-                              {meta.upiId}
+                      {meta.paymentQrEnabled !== false &&
+                        (meta.paymentQrUrl || order.dynamicUpiQrDataUrl) && (
+                          <div className="rounded-xl bg-white p-3 text-center text-slate-900 space-y-1.5">
+                            <div className="text-[11px] font-bold flex items-center justify-center gap-1">
+                              <QrCode className="size-3.5" /> Scan Payment QR (₹{order.estimatedAmountInr.toFixed(2)})
                             </div>
-                          )}
-                        </div>
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={meta.paymentQrUrl || order.dynamicUpiQrDataUrl || ''}
+                              alt="Shop Payment QR Code"
+                              className="size-44 mx-auto object-contain"
+                            />
+                            {meta.upiId && (
+                              <div className="text-[11px] font-mono font-semibold text-emerald-700">
+                                {meta.upiId}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                      {meta.paymentInstructions && (
+                        <p className="text-[11px] text-slate-400 leading-relaxed">
+                          {meta.paymentInstructions}
+                        </p>
                       )}
 
                       <div className="space-y-1.5 pt-1">
                         <Label className="text-[11px] text-slate-400">
-                          After scanning QR, enter UPI Ref / UTR Number:
+                          After payment, enter UPI Ref / UTR Number:
                         </Label>
                         <div className="flex gap-1.5">
                           <Input
@@ -633,7 +1163,7 @@ export default function PublicCustomerPrintPortalPage() {
                           <Banknote className="size-4" /> Option B: Cash at Shop
                         </div>
                         <p className="text-slate-400 leading-relaxed">
-                          Submit your file now and pay ₹{order.estimatedAmountInr.toFixed(2)} in cash at the shop counter. Your job stays in Pending Approval until the operator collects payment and starts printing.
+                          Pay ₹{order.estimatedAmountInr.toFixed(2)} in cash at the shop counter. Your job stays in Pending Approval until the operator collects cash and approves printing.
                         </p>
                       </div>
                       <Button

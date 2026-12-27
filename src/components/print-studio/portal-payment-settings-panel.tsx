@@ -13,8 +13,23 @@ import {
   Check,
   ShieldCheck,
   Trash2,
+  Download,
+  Printer,
+  Plus,
+  Pencil,
+  IndianRupee,
+  LayoutGrid,
 } from 'lucide-react';
-import type { PrintPortalSettingsRecord } from '@/types';
+import type {
+  PrintDocumentLayoutPreset,
+  PrintPortalSettingsRecord,
+  PrintServiceCatalogItem,
+  PrintServiceCategory,
+} from '@/types';
+import {
+  resolveDocumentLayouts,
+  resolveServiceCatalog,
+} from '@/lib/print-studio/portal-pricing';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -25,6 +40,8 @@ export function PortalPaymentSettingsPanel({ canEdit }: { canEdit: boolean }) {
   const [portal, setPortal] = useState<PrintPortalSettingsRecord | null>(null);
   const [portalUrl, setPortalUrl] = useState('');
   const [qrPngUrl, setQrPngUrl] = useState('');
+  const [qrHighResPngUrl, setQrHighResPngUrl] = useState('');
+  const [qrSvg, setQrSvg] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingQr, setUploadingQr] = useState(false);
@@ -34,15 +51,27 @@ export function PortalPaymentSettingsPanel({ canEdit }: { canEdit: boolean }) {
   const [webhookSecret, setWebhookSecret] = useState('');
   const qrInputRef = useRef<HTMLInputElement>(null);
 
+  // New / Edit Service Modal state (inline drawer)
+  const [editingService, setEditingService] = useState<PrintServiceCatalogItem | null>(null);
+  // New / Edit Custom Document Layout state (inline drawer)
+  const [editingLayout, setEditingLayout] = useState<PrintDocumentLayoutPreset | null>(null);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch('/api/print-studio/portal', { cache: 'no-store' });
       const data = await res.json();
       if (res.ok && data.portal) {
-        setPortal(data.portal);
+        const p = data.portal as PrintPortalSettingsRecord;
+        setPortal({
+          ...p,
+          service_catalog: resolveServiceCatalog(p.service_catalog, p.pricing_rules),
+          document_layout_presets: resolveDocumentLayouts(p.document_layout_presets),
+        });
         setPortalUrl(data.portalUrl || '');
         setQrPngUrl(data.qrPngDataUrl || '');
+        setQrHighResPngUrl(data.qrHighResPngDataUrl || data.qrPngDataUrl || '');
+        setQrSvg(data.qrSvg || '');
       }
     } finally {
       setLoading(false);
@@ -53,27 +82,28 @@ export function PortalPaymentSettingsPanel({ canEdit }: { canEdit: boolean }) {
     void load();
   }, [load]);
 
-  const handleSave = async () => {
-    if (!portal) return;
+  const handleSave = async (overridePortal?: PrintPortalSettingsRecord) => {
+    const target = overridePortal ?? portal;
+    if (!target) return;
     setSaving(true);
     try {
       const res = await fetch('/api/print-studio/portal', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...portal,
+          ...target,
           payment_gateway_secret: gatewaySecret.trim() || undefined,
           payment_webhook_secret: webhookSecret.trim() || undefined,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        toast.error(data.error ?? 'Failed to save Portal & Payment Settings');
+        toast.error(data.error ?? 'Failed to save Print Studio Portal, Pricing & QR Settings');
         return;
       }
       setGatewaySecret('');
       setWebhookSecret('');
-      toast.success('Portal QR, Pricing & Payment settings saved cleanly');
+      toast.success('Saved Upload QR, Payment QR, Pricing Catalog & Document Layouts cleanly');
       await load();
     } finally {
       setSaving(false);
@@ -102,13 +132,112 @@ export function PortalPaymentSettingsPanel({ canEdit }: { canEdit: boolean }) {
     }
   };
 
+  const downloadFile = (href: string, filename: string) => {
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = filename;
+    a.click();
+  };
+
+  const downloadSvg = (svgText: string, filename: string) => {
+    const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    downloadFile(url, filename);
+    URL.revokeObjectURL(url);
+  };
+
+  const printPoster = () => {
+    if (!qrSvg || !portal) return;
+    const win = window.open('', '_blank', 'width=540,height=700');
+    if (!win) {
+      toast.error('Please allow pop-ups to print the Upload QR Poster');
+      return;
+    }
+    win.document.write(`
+      <html>
+        <head>
+          <title>${portal.portal_title}</title>
+          <style>
+            body { font-family: Arial, sans-serif; text-align: center; padding: 36px; color: #111; }
+            .card { border: 2px solid #0284c7; border-radius: 16px; padding: 28px; display: inline-block; max-width: 400px; }
+            h2 { margin: 0 0 8px; color: #0369a1; }
+            p { font-size: 13px; color: #444; margin: 6px 0; }
+            .qr { margin: 18px auto; }
+            .url { font-size: 12px; font-family: monospace; color: #0f172a; word-break: break-all; }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <h2>${portal.portal_title}</h2>
+            <p>Scan QR Code to Upload Documents, ID Cards (Front &amp; Back) or Passport Photos</p>
+            <div class="qr">${qrSvg}</div>
+            <div class="url">${portalUrl}</div>
+          </div>
+          <script>window.onload = function(){ window.print(); }</script>
+        </body>
+      </html>
+    `);
+    win.document.close();
+  };
+
   if (loading || !portal) {
     return (
       <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" /> Loading Portal &amp; Payment Configuration...
+        <Loader2 className="size-4 animate-spin" /> Loading Print Studio QR, Pricing &amp; Layout Settings...
       </div>
     );
   }
+
+  const catalog = portal.service_catalog ?? [];
+  const layouts = portal.document_layout_presets ?? [];
+
+  const upsertService = () => {
+    if (!editingService || !editingService.name.trim()) {
+      toast.error('Enter a service name');
+      return;
+    }
+    const clean: PrintServiceCatalogItem = {
+      ...editingService,
+      name: editingService.name.trim(),
+      pricePerUnitInr: Math.max(0, Number(editingService.pricePerUnitInr || 0)),
+      minQuantity: Math.max(1, Math.round(Number(editingService.minQuantity || 1))),
+    };
+    const exists = catalog.some((c) => c.id === clean.id);
+    const nextCatalog = exists
+      ? catalog.map((c) => (c.id === clean.id ? clean : c))
+      : [...catalog, clean];
+
+    const updated = { ...portal, service_catalog: nextCatalog };
+    setPortal(updated);
+    setEditingService(null);
+    void handleSave(updated);
+  };
+
+  const deleteService = (id: string) => {
+    if (!confirm('Remove this service from customer upload & pricing list? Previous orders stay unaffected.')) return;
+    const updated = {
+      ...portal,
+      service_catalog: catalog.filter((c) => c.id !== id),
+    };
+    setPortal(updated);
+    void handleSave(updated);
+  };
+
+  const upsertLayout = () => {
+    if (!editingLayout || !editingLayout.name.trim()) {
+      toast.error('Enter a layout preset name');
+      return;
+    }
+    const exists = layouts.some((l) => l.id === editingLayout.id);
+    const nextLayouts = exists
+      ? layouts.map((l) => (l.id === editingLayout.id ? editingLayout : l))
+      : [...layouts, editingLayout];
+
+    const updated = { ...portal, document_layout_presets: nextLayouts };
+    setPortal(updated);
+    setEditingLayout(null);
+    void handleSave(updated);
+  };
 
   return (
     <div className="space-y-6 text-xs">
@@ -116,198 +245,261 @@ export function PortalPaymentSettingsPanel({ canEdit }: { canEdit: boolean }) {
       <div className="rounded-xl border border-border bg-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-bold flex items-center gap-2">
-            <CreditCard className="size-4 text-primary" />
-            Customer Upload Portal QR &amp; Two-Mode Payment Configuration
+            <QrCode className="size-4 text-primary" />
+            Print Studio QR Codes, Service Pricing, Document Layouts &amp; Payments
           </h3>
           <p className="text-[11px] text-muted-foreground">
-            Online Payment (Static QR / Verified Razorpay Gateway) + Cash at Shop controls, per-page pricing &amp; auto-print after verified payment.
+            Customer Upload QR Code is completely separate from your Payment QR Code. Changing prices never modifies older orders.
           </p>
         </div>
         {canEdit && (
           <Button
             type="button"
             size="sm"
-            onClick={handleSave}
+            onClick={() => void handleSave()}
             disabled={saving}
             className="h-8 gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
           >
             {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
-            Save Portal &amp; Payment Settings
+            Save All Print Studio Settings
           </Button>
         )}
       </div>
 
-      {/* 1. Customer Upload Portal QR */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.3fr_1fr]">
-        <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h4 className="font-bold text-sm flex items-center gap-1.5">
-              <QrCode className="size-4 text-sky-400" />
-              Customer Print Upload Portal Settings
-            </h4>
+      {/* SECTION A & B: TWO SEPARATE QR CODES */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        {/* A. CUSTOMER UPLOAD QR CODE */}
+        <div className="rounded-xl border border-border bg-card p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+            <div>
+              <h4 className="font-bold text-sm flex items-center gap-1.5 text-sky-400">
+                <QrCode className="size-4" />
+                A. Customer Upload QR Code
+              </h4>
+              <p className="text-[11px] text-muted-foreground">
+                Customers scan this to open the live Print Studio upload website.
+              </p>
+            </div>
             <div className="flex items-center gap-2">
+              <Badge
+                variant="outline"
+                className={
+                  portal.portal_enabled
+                    ? 'border-emerald-500/40 text-emerald-400'
+                    : 'border-amber-500/40 text-amber-400'
+                }
+              >
+                {portal.portal_enabled ? 'Uploads Enabled' : 'Disabled'}
+              </Badge>
               <Switch
                 checked={portal.portal_enabled}
                 disabled={!canEdit}
                 onCheckedChange={(v) => setPortal({ ...portal, portal_enabled: v })}
               />
-              <span>{portal.portal_enabled ? 'Enabled' : 'Disabled'}</span>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <Label className="text-[11px]">Shop Portal Heading</Label>
-              <Input
-                value={portal.portal_title}
-                disabled={!canEdit}
-                onChange={(e) => setPortal({ ...portal, portal_title: e.target.value })}
-                className="mt-1 h-8 text-xs"
-              />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_170px] items-start">
+            <div className="space-y-2.5">
+              <div>
+                <Label className="text-[11px]">Shop Portal Heading</Label>
+                <Input
+                  value={portal.portal_title}
+                  disabled={!canEdit}
+                  onChange={(e) => setPortal({ ...portal, portal_title: e.target.value })}
+                  className="mt-1 h-8 text-xs"
+                />
+              </div>
+              <div>
+                <Label className="text-[11px]">Customer Welcome Text</Label>
+                <Input
+                  value={portal.portal_welcome_text}
+                  disabled={!canEdit}
+                  onChange={(e) => setPortal({ ...portal, portal_welcome_text: e.target.value })}
+                  className="mt-1 h-8 text-xs"
+                />
+              </div>
+              <div>
+                <Label className="text-[11px]">Max Upload Size (MB)</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={portal.max_file_size_mb}
+                  disabled={!canEdit}
+                  onChange={(e) => setPortal({ ...portal, max_file_size_mb: Number(e.target.value) })}
+                  className="mt-1 h-8 w-28 text-xs"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-[11px]">Live Upload Website Link</Label>
+                <div className="flex gap-1.5">
+                  <Input readOnly value={portalUrl} className="font-mono text-[11px] h-8" />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(portalUrl);
+                      setCopied(true);
+                      toast.success('Upload website link copied');
+                      setTimeout(() => setCopied(false), 1800);
+                    }}
+                    className="h-8"
+                  >
+                    {copied ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
+                  </Button>
+                  <a
+                    href={portalUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-8 items-center justify-center rounded-md border border-input px-2.5 hover:bg-muted"
+                    title="Test live upload portal"
+                  >
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                </div>
+              </div>
             </div>
-            <div>
-              <Label className="text-[11px]">Max Upload File Size (MB)</Label>
-              <Input
-                type="number"
-                min={1}
-                max={50}
-                value={portal.max_file_size_mb}
-                disabled={!canEdit}
-                onChange={(e) => setPortal({ ...portal, max_file_size_mb: Number(e.target.value) })}
-                className="mt-1 h-8 text-xs"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <Label className="text-[11px]">Customer Welcome Note</Label>
-              <Input
-                value={portal.portal_welcome_text}
-                disabled={!canEdit}
-                onChange={(e) => setPortal({ ...portal, portal_welcome_text: e.target.value })}
-                className="mt-1 h-8 text-xs"
-              />
+
+            <div className="rounded-xl border border-border bg-white p-3 text-center space-y-1.5">
+              {qrPngUrl && (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img src={qrPngUrl} alt="Customer Upload QR" className="size-36 mx-auto" />
+              )}
+              <div className="text-[10px] font-bold text-slate-800">SCAN TO UPLOAD</div>
             </div>
           </div>
 
-          <div className="space-y-1.5 pt-1">
-            <Label className="text-[11px]">Public Upload Portal URL</Label>
-            <div className="flex gap-1.5">
-              <Input readOnly value={portalUrl} className="font-mono text-[11px] h-8" />
-              <Button
-                type="button"
-                size="sm"
+          <div className="flex flex-wrap gap-2 pt-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => qrPngUrl && downloadFile(qrPngUrl, 'print-upload-qr.png')}
+              className="h-7 gap-1 text-[11px]"
+            >
+              <Download className="size-3" /> PNG (Standard)
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                qrHighResPngUrl && downloadFile(qrHighResPngUrl, 'print-upload-qr-highres-1200px.png')
+              }
+              className="h-7 gap-1 text-[11px]"
+            >
+              <Download className="size-3" /> High-Res PNG (1200px)
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => qrSvg && downloadSvg(qrSvg, 'print-upload-qr-vector.svg')}
+              className="h-7 gap-1 text-[11px]"
+            >
+              <Download className="size-3" /> Vector SVG
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={printPoster}
+              className="h-7 gap-1 text-[11px]"
+            >
+              <Printer className="size-3" /> Print Counter Poster
+            </Button>
+          </div>
+        </div>
+
+        {/* B. PAYMENT QR CODE & TWO-MODE PAYMENTS */}
+        <div className="rounded-xl border border-border bg-card p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+            <div>
+              <h4 className="font-bold text-sm flex items-center gap-1.5 text-emerald-400">
+                <CreditCard className="size-4" />
+                B. Payment QR Code &amp; Payment Modes
+              </h4>
+              <p className="text-[11px] text-muted-foreground">
+                Shown ONLY when customers pay online. Static QR / Cash stays pending until you verify.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge
                 variant="outline"
-                onClick={async () => {
-                  await navigator.clipboard.writeText(portalUrl);
-                  setCopied(true);
-                  toast.success('Copied Portal Link');
-                  setTimeout(() => setCopied(false), 1800);
-                }}
-                className="h-8"
+                className={
+                  portal.payment_qr_enabled !== false
+                    ? 'border-emerald-500/40 text-emerald-400'
+                    : 'border-amber-500/40 text-amber-400'
+                }
               >
-                {copied ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
-              </Button>
-              <a
-                href={portalUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex h-8 items-center justify-center rounded-md border border-input px-2.5 hover:bg-muted"
-              >
-                <ExternalLink className="size-3.5" />
-              </a>
-            </div>
-          </div>
-        </div>
-
-        {/* Live Portal QR Thumbnail */}
-        <div className="rounded-xl border border-border bg-card p-4 flex flex-col items-center justify-center gap-2">
-          {qrPngUrl && (
-            <div className="rounded-xl bg-white p-3 text-center">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={qrPngUrl} alt="Upload Portal QR" className="size-36 mx-auto" />
-            </div>
-          )}
-          <div className="text-[11px] text-muted-foreground text-center">
-            Also available under <strong>CRM Settings → QR Code Management</strong> for poster printing.
-          </div>
-        </div>
-      </div>
-
-      {/* 2. TWO-MODE PAYMENT CONTROLS + PRICING */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* Payment Modes & Uploaded Merchant QR */}
-        <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-          <h4 className="font-bold text-sm">Payment Modes &amp; Merchant QR</h4>
-
-          <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/20 p-2.5">
-            <div>
-              <div className="font-semibold">A. Online Payment (UPI QR / Razorpay)</div>
-              <div className="text-[10px] text-muted-foreground">
-                Static QR orders stay in Payment Verification Pending until you approve them.
-              </div>
-            </div>
-            <Switch
-              checked={portal.online_payment_enabled}
-              disabled={!canEdit}
-              onCheckedChange={(v) => setPortal({ ...portal, online_payment_enabled: v })}
-            />
-          </div>
-
-          <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/20 p-2.5">
-            <div>
-              <div className="font-semibold">B. Cash Payment / Cash at Shop</div>
-              <div className="text-[10px] text-muted-foreground">
-                Cash orders stay in Approval Pending until cash is collected at the counter.
-              </div>
-            </div>
-            <Switch
-              checked={portal.cash_payment_enabled}
-              disabled={!canEdit}
-              onCheckedChange={(v) => setPortal({ ...portal, cash_payment_enabled: v })}
-            />
-          </div>
-
-          <div className="flex items-center justify-between rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-2.5">
-            <div>
-              <div className="font-semibold text-emerald-400">Auto-Queue Paid Orders After Verification</div>
-              <div className="text-[10px] text-muted-foreground">
-                Only cryptographically verified gateway payments or Admin-verified payments trigger auto-print.
-              </div>
-            </div>
-            <Switch
-              checked={portal.auto_print_verified_paid}
-              disabled={!canEdit}
-              onCheckedChange={(v) => setPortal({ ...portal, auto_print_verified_paid: v })}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5 pt-1">
-            <div>
-              <Label className="text-[11px]">Shop UPI ID (Dynamic Amount QR)</Label>
-              <Input
-                value={portal.upi_id}
+                {portal.payment_qr_enabled !== false ? 'Payment QR Enabled' : 'QR Hidden'}
+              </Badge>
+              <Switch
+                checked={portal.payment_qr_enabled !== false}
                 disabled={!canEdit}
-                onChange={(e) => setPortal({ ...portal, upi_id: e.target.value })}
-                placeholder="e.g. yourshop@upi"
-                className="mt-1 h-8 text-xs"
-              />
-            </div>
-            <div>
-              <Label className="text-[11px]">UPI Payee / Business Name</Label>
-              <Input
-                value={portal.upi_payee_name}
-                disabled={!canEdit}
-                onChange={(e) => setPortal({ ...portal, upi_payee_name: e.target.value })}
-                placeholder="Sandhya Enterprise"
-                className="mt-1 h-8 text-xs"
+                onCheckedChange={(v) => setPortal({ ...portal, payment_qr_enabled: v })}
               />
             </div>
           </div>
 
-          {/* Static Payment QR Upload */}
-          <div className="border-t border-border/60 pt-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1">
-              <div className="font-semibold">Custom Uploaded Payment QR Image</div>
-              <div className="flex gap-1.5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_150px] items-start">
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/20 p-2">
+                  <span className="font-medium">Online Payment</span>
+                  <Switch
+                    checked={portal.online_payment_enabled}
+                    disabled={!canEdit}
+                    onCheckedChange={(v) => setPortal({ ...portal, online_payment_enabled: v })}
+                  />
+                </div>
+                <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/20 p-2">
+                  <span className="font-medium">Cash at Shop</span>
+                  <Switch
+                    checked={portal.cash_payment_enabled}
+                    disabled={!canEdit}
+                    onCheckedChange={(v) => setPortal({ ...portal, cash_payment_enabled: v })}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <Label className="text-[11px]">Shop UPI ID (Optional Auto QR)</Label>
+                  <Input
+                    value={portal.upi_id}
+                    disabled={!canEdit}
+                    onChange={(e) => setPortal({ ...portal, upi_id: e.target.value })}
+                    placeholder="shop@upi"
+                    className="mt-1 h-8 text-xs"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[11px]">UPI Payee Name</Label>
+                  <Input
+                    value={portal.upi_payee_name}
+                    disabled={!canEdit}
+                    onChange={(e) => setPortal({ ...portal, upi_payee_name: e.target.value })}
+                    placeholder="Sandhya Enterprise"
+                    className="mt-1 h-8 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <Label className="text-[11px]">Customer Payment Instructions</Label>
+                <Input
+                  value={portal.payment_instructions ?? ''}
+                  disabled={!canEdit}
+                  onChange={(e) => setPortal({ ...portal, payment_instructions: e.target.value })}
+                  placeholder="Scan QR with GPay/PhonePe/Paytm and enter your 12-digit UTR..."
+                  className="mt-1 h-8 text-xs"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 pt-1">
                 {canEdit && (
                   <Button
                     type="button"
@@ -318,8 +510,19 @@ export function PortalPaymentSettingsPanel({ canEdit }: { canEdit: boolean }) {
                     className="h-7 gap-1 text-[11px]"
                   >
                     {uploadingQr ? <Loader2 className="size-3 animate-spin" /> : <Upload className="size-3" />}
-                    Upload Shop Payment QR
+                    {portal.payment_qr_signed_url ? 'Replace Payment QR' : 'Upload Payment QR'}
                   </Button>
+                )}
+                {portal.payment_qr_signed_url && (
+                  <a
+                    href={portal.payment_qr_signed_url}
+                    download="shop-payment-qr.png"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-input px-2 text-[11px] hover:bg-muted"
+                  >
+                    <Download className="size-3" /> Download QR
+                  </a>
                 )}
                 {portal.payment_qr_signed_url && canEdit && (
                   <Button
@@ -327,11 +530,15 @@ export function PortalPaymentSettingsPanel({ canEdit }: { canEdit: boolean }) {
                     size="sm"
                     variant="ghost"
                     onClick={() =>
-                      setPortal({ ...portal, payment_qr_storage_path: null, payment_qr_signed_url: null })
+                      setPortal({
+                        ...portal,
+                        payment_qr_storage_path: null,
+                        payment_qr_signed_url: null,
+                      })
                     }
                     className="h-7 px-2 text-destructive"
                   >
-                    <Trash2 className="size-3.5" />
+                    <Trash2 className="size-3" />
                   </Button>
                 )}
                 <input
@@ -346,164 +553,573 @@ export function PortalPaymentSettingsPanel({ canEdit }: { canEdit: boolean }) {
                 />
               </div>
             </div>
-            {portal.payment_qr_signed_url && (
-              /* eslint-disable-next-line @next/next/no-img-element */
-              <img
-                src={portal.payment_qr_signed_url}
-                alt="Uploaded Payment QR"
-                className="size-20 rounded border border-border bg-white object-contain p-1"
+
+            <div className="rounded-xl border border-border bg-white p-2.5 text-center space-y-1">
+              {portal.payment_qr_signed_url ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={portal.payment_qr_signed_url}
+                  alt="Merchant Payment QR"
+                  className="size-32 mx-auto object-contain"
+                />
+              ) : (
+                <div className="size-32 mx-auto flex items-center justify-center text-[11px] text-slate-500 border border-dashed border-slate-300 rounded">
+                  No static QR image uploaded
+                </div>
+              )}
+              <div className="text-[10px] font-bold text-emerald-700">PAYMENT QR ONLY</div>
+            </div>
+          </div>
+
+          {/* Razorpay Verification Option */}
+          <div className="border-t border-border/60 pt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div>
+              <Label className="text-[10px]">Verification Mode</Label>
+              <select
+                value={portal.payment_gateway_provider}
+                disabled={!canEdit}
+                onChange={(e) =>
+                  setPortal({
+                    ...portal,
+                    payment_gateway_provider: e.target.value as 'none' | 'static_qr' | 'razorpay',
+                  })
+                }
+                className="mt-1 h-7 w-full rounded-md border border-input bg-background px-1.5 text-[11px]"
+              >
+                <option value="static_qr">Static QR + Admin Verify</option>
+                <option value="razorpay">Razorpay Verified</option>
+                <option value="none">Cash Only</option>
+              </select>
+            </div>
+            <div>
+              <Label className="text-[10px]">Razorpay Key ID</Label>
+              <Input
+                value={portal.payment_gateway_key_id}
+                disabled={!canEdit}
+                onChange={(e) => setPortal({ ...portal, payment_gateway_key_id: e.target.value })}
+                placeholder="rzp_live_..."
+                className="mt-1 h-7 text-[11px]"
               />
-            )}
+            </div>
+            <div>
+              <Label className="text-[10px]">
+                Key Secret {portal.has_gateway_secret ? '✓' : ''}
+              </Label>
+              <Input
+                type="password"
+                disabled={!canEdit}
+                value={gatewaySecret}
+                onChange={(e) => setGatewaySecret(e.target.value)}
+                placeholder="••••"
+                className="mt-1 h-7 text-[11px]"
+              />
+            </div>
+            <div>
+              <Label className="text-[10px]">
+                Webhook Secret {portal.has_webhook_secret ? '✓' : ''}
+              </Label>
+              <Input
+                type="password"
+                disabled={!canEdit}
+                value={webhookSecret}
+                onChange={(e) => setWebhookSecret(e.target.value)}
+                placeholder="••••"
+                className="mt-1 h-7 text-[11px]"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-2">
+            <div className="flex items-center gap-1.5">
+              <ShieldCheck className="size-3.5 text-emerald-400" />
+              <span className="text-[11px]">
+                Auto-Queue verified payments (never auto-approves screenshots or cash)
+              </span>
+            </div>
+            <Switch
+              checked={portal.auto_print_verified_paid}
+              disabled={!canEdit}
+              onCheckedChange={(v) => setPortal({ ...portal, auto_print_verified_paid: v })}
+            />
           </div>
         </div>
+      </div>
 
-        {/* Verified Payment Gateway + Pricing Rules */}
-        <div className="rounded-xl border border-border bg-card p-4 space-y-4">
-          <div className="space-y-3">
+      {/* SECTION C: PRICING & SERVICE CATALOG MANAGER */}
+      <div className="rounded-xl border border-border bg-card p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
+          <div>
             <h4 className="font-bold text-sm flex items-center gap-1.5">
-              <ShieldCheck className="size-4 text-emerald-500" />
-              Verified Payment Gateway (Razorpay)
+              <IndianRupee className="size-4 text-emerald-400" />
+              C. Print Studio Pricing &amp; Service Charges (Live Customer Catalog)
             </h4>
-            <div className="grid grid-cols-2 gap-2.5">
+            <p className="text-[11px] text-muted-foreground">
+              Decide per-page / per-copy pricing for Xerox, Colour Print, Voter Card, Aadhaar Card, Passport Photo, 4×6 &amp; custom sizes. Old orders keep their frozen price snapshot.
+            </p>
+          </div>
+          {canEdit && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() =>
+                setEditingService({
+                  id: `svc_${Date.now()}`,
+                  name: '',
+                  category: 'custom',
+                  paperSize: 'A4',
+                  colorMode: 'color',
+                  allowDoubleSided: false,
+                  requiresFrontBack: false,
+                  pricePerUnitInr: 10,
+                  minQuantity: 1,
+                  enabled: true,
+                })
+              }
+              className="h-8 gap-1 text-xs"
+            >
+              <Plus className="size-3.5" /> Add Custom Service / Size
+            </Button>
+          )}
+        </div>
+
+        {/* Inline Editor Form for Adding/Editing Service Price */}
+        {editingService && (
+          <div className="rounded-xl border border-primary/40 bg-primary/5 p-3.5 space-y-3">
+            <div className="font-bold text-xs">
+              {catalog.some((c) => c.id === editingService.id) ? 'Edit Service & Price' : 'New Print Service'}
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="sm:col-span-2">
+                <Label className="text-[11px]">Service Name *</Label>
+                <Input
+                  value={editingService.name}
+                  onChange={(e) => setEditingService({ ...editingService, name: e.target.value })}
+                  placeholder="e.g. A3 B&W Xerox or 5×7 Glossy Photo"
+                  className="mt-1 h-8 text-xs"
+                />
+              </div>
               <div>
-                <Label className="text-[11px]">Online Verification Mode</Label>
+                <Label className="text-[11px]">Category</Label>
                 <select
-                  value={portal.payment_gateway_provider}
-                  disabled={!canEdit}
+                  value={editingService.category}
+                  onChange={(e) => {
+                    const cat = e.target.value as PrintServiceCategory;
+                    setEditingService({
+                      ...editingService,
+                      category: cat,
+                      colorMode: cat === 'document_xerox' ? 'bw' : editingService.colorMode,
+                      requiresFrontBack: cat === 'id_card_layout' ? true : editingService.requiresFrontBack,
+                    });
+                  }}
+                  className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                >
+                  <option value="document_xerox">Document Xerox (B&amp;W Only)</option>
+                  <option value="id_card_layout">ID Card / Front &amp; Back</option>
+                  <option value="color_document">Colour Document</option>
+                  <option value="photo_printing">Photo Printing (Colour)</option>
+                  <option value="passport_photo">Passport Photo</option>
+                  <option value="custom">Custom Service</option>
+                </select>
+              </div>
+              <div>
+                <Label className="text-[11px]">Paper Size</Label>
+                <Input
+                  value={editingService.paperSize}
+                  onChange={(e) => setEditingService({ ...editingService, paperSize: e.target.value })}
+                  placeholder="A4, 4x6, 5x7, Legal"
+                  className="mt-1 h-8 text-xs"
+                />
+              </div>
+              <div>
+                <Label className="text-[11px]">Colour Mode</Label>
+                <select
+                  value={editingService.category === 'document_xerox' ? 'bw' : editingService.colorMode}
+                  disabled={editingService.category === 'document_xerox'}
                   onChange={(e) =>
-                    setPortal({
-                      ...portal,
-                      payment_gateway_provider: e.target.value as 'none' | 'static_qr' | 'razorpay',
+                    setEditingService({
+                      ...editingService,
+                      colorMode: e.target.value as 'bw' | 'color' | 'grayscale',
                     })
                   }
                   className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
                 >
-                  <option value="static_qr">Static UPI QR + Admin Verification</option>
-                  <option value="razorpay">Razorpay Verified Gateway + Webhook</option>
-                  <option value="none">Disabled</option>
+                  <option value="bw">Black &amp; White</option>
+                  <option value="color">Colour</option>
+                  <option value="grayscale">Grayscale</option>
                 </select>
               </div>
               <div>
-                <Label className="text-[11px]">Razorpay Key ID</Label>
+                <Label className="text-[11px]">Price / Page or Copy (₹)</Label>
                 <Input
-                  value={portal.payment_gateway_key_id}
-                  disabled={!canEdit}
+                  type="number"
+                  min={0}
+                  step="0.5"
+                  value={editingService.pricePerUnitInr}
                   onChange={(e) =>
-                    setPortal({ ...portal, payment_gateway_key_id: e.target.value })
+                    setEditingService({ ...editingService, pricePerUnitInr: Number(e.target.value) })
                   }
-                  placeholder="rzp_live_..."
                   className="mt-1 h-8 text-xs"
                 />
               </div>
               <div>
-                <Label className="text-[11px]">
-                  Razorpay Key Secret {portal.has_gateway_secret ? <Badge variant="outline" className="ml-1 text-[9px]">Saved</Badge> : ''}
-                </Label>
+                <Label className="text-[11px]">Double-Sided / Page (₹)</Label>
                 <Input
-                  type="password"
-                  disabled={!canEdit}
-                  value={gatewaySecret}
-                  onChange={(e) => setGatewaySecret(e.target.value)}
-                  placeholder={portal.has_gateway_secret ? '•••• (leave blank to keep)' : 'Enter Key Secret'}
+                  type="number"
+                  min={0}
+                  step="0.5"
+                  disabled={!editingService.allowDoubleSided}
+                  value={editingService.doubleSidedPricePerUnitInr ?? ''}
+                  onChange={(e) =>
+                    setEditingService({
+                      ...editingService,
+                      doubleSidedPricePerUnitInr: Number(e.target.value),
+                    })
+                  }
+                  placeholder="Optional"
                   className="mt-1 h-8 text-xs"
                 />
               </div>
               <div>
-                <Label className="text-[11px]">
-                  Webhook Secret {portal.has_webhook_secret ? <Badge variant="outline" className="ml-1 text-[9px]">Saved</Badge> : ''}
-                </Label>
+                <Label className="text-[11px]">Min Order Qty</Label>
                 <Input
-                  type="password"
-                  disabled={!canEdit}
-                  value={webhookSecret}
-                  onChange={(e) => setWebhookSecret(e.target.value)}
-                  placeholder={portal.has_webhook_secret ? '•••• (leave blank to keep)' : 'Enter Webhook Secret'}
+                  type="number"
+                  min={1}
+                  value={editingService.minQuantity}
+                  onChange={(e) =>
+                    setEditingService({ ...editingService, minQuantity: Number(e.target.value) })
+                  }
                   className="mt-1 h-8 text-xs"
                 />
               </div>
             </div>
-          </div>
 
-          <div className="border-t border-border/60 pt-3 space-y-2.5">
-            <h4 className="font-bold text-sm">Automatic Print Pricing Rules (INR ₹)</h4>
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            <div className="flex flex-wrap items-center gap-4 pt-1">
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <Switch
+                  checked={Boolean(editingService.allowDoubleSided)}
+                  onCheckedChange={(v) =>
+                    setEditingService({ ...editingService, allowDoubleSided: v })
+                  }
+                />
+                <span>Allow Double-Sided Option</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <Switch
+                  checked={editingService.requiresFrontBack}
+                  onCheckedChange={(v) =>
+                    setEditingService({ ...editingService, requiresFrontBack: v })
+                  }
+                />
+                <span>Mandatory Front &amp; Back Upload</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <Switch
+                  checked={editingService.enabled}
+                  onCheckedChange={(v) => setEditingService({ ...editingService, enabled: v })}
+                />
+                <span>Enabled on Customer Portal</span>
+              </label>
+
+              <div className="ml-auto flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setEditingService(null)}
+                  className="h-7 text-xs"
+                >
+                  Cancel
+                </Button>
+                <Button type="button" size="sm" onClick={upsertService} className="h-7 text-xs">
+                  Save Service Price
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left">
+            <thead className="border-b border-border text-[11px] text-muted-foreground">
+              <tr>
+                <th className="py-2 pr-3">Service Name</th>
+                <th className="py-2 pr-3">Paper Size</th>
+                <th className="py-2 pr-3">Colour</th>
+                <th className="py-2 pr-3">Single / Copy (₹)</th>
+                <th className="py-2 pr-3">Double-Sided (₹)</th>
+                <th className="py-2 pr-3">Min Qty</th>
+                <th className="py-2 pr-3">Status</th>
+                {canEdit && <th className="py-2 text-right">Actions</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/50">
+              {catalog.map((svc) => (
+                <tr key={svc.id} className={!svc.enabled ? 'opacity-55' : ''}>
+                  <td className="py-2 pr-3">
+                    <div className="font-semibold">{svc.name}</div>
+                    <div className="text-[10px] text-muted-foreground">
+                      {svc.requiresFrontBack ? 'Front + Back Mandatory' : 'Single / Multi-page File'}
+                      {svc.description ? ` • ${svc.description}` : ''}
+                    </div>
+                  </td>
+                  <td className="py-2 pr-3">{svc.paperSize}</td>
+                  <td className="py-2 pr-3">
+                    <Badge variant="outline" className="text-[10px]">
+                      {svc.colorMode === 'bw' ? 'B&W Only' : svc.colorMode === 'color' ? 'Colour' : 'Grayscale'}
+                    </Badge>
+                  </td>
+                  <td className="py-2 pr-3 font-bold text-emerald-400">
+                    ₹{svc.pricePerUnitInr.toFixed(2)}
+                  </td>
+                  <td className="py-2 pr-3">
+                    {svc.allowDoubleSided && svc.doubleSidedPricePerUnitInr
+                      ? `₹${svc.doubleSidedPricePerUnitInr.toFixed(2)}`
+                      : '—'}
+                  </td>
+                  <td className="py-2 pr-3">{svc.minQuantity}</td>
+                  <td className="py-2 pr-3">
+                    <Switch
+                      checked={svc.enabled}
+                      disabled={!canEdit}
+                      onCheckedChange={(v) => {
+                        const next = {
+                          ...portal,
+                          service_catalog: catalog.map((c) =>
+                            c.id === svc.id ? { ...c, enabled: v } : c,
+                          ),
+                        };
+                        setPortal(next);
+                        void handleSave(next);
+                      }}
+                    />
+                  </td>
+                  {canEdit && (
+                    <td className="py-2 text-right space-x-1 whitespace-nowrap">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setEditingService({ ...svc })}
+                        className="h-7 px-2"
+                        title="Edit price"
+                      >
+                        <Pencil className="size-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => deleteService(svc.id)}
+                        className="h-7 px-2 text-destructive"
+                        title="Delete service"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* SECTION D: DOCUMENT LAYOUT PRESETS (FRONT & BACK ON A4) */}
+      <div className="rounded-xl border border-border bg-card p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
+          <div>
+            <h4 className="font-bold text-sm flex items-center gap-1.5">
+              <LayoutGrid className="size-4 text-sky-400" />
+              D. Front &amp; Back Document Layout Presets
+            </h4>
+            <p className="text-[11px] text-muted-foreground">
+              Built-in A. Small Voter Card (Top+Bottom on Portrait A4) &amp; B. Large Aadhaar Card (Side-by-Side on A4), plus C. Custom Layout Presets.
+            </p>
+          </div>
+          {canEdit && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                setEditingLayout({
+                  id: `custom_layout_${Date.now()}`,
+                  name: 'Custom Front + Back Layout',
+                  arrangement: 'vertical',
+                  paperSize: 'A4',
+                  orientation: 'portrait',
+                  slotWidthMm: 100,
+                  slotHeightMm: 65,
+                  marginTopMm: 20,
+                  marginLeftMm: 20,
+                  spacingMm: 12,
+                  alignment: 'center',
+                  scalePercent: 100,
+                  colorMode: 'color',
+                  isBuiltIn: false,
+                  description: 'Custom document arrangement',
+                })
+              }
+              className="h-8 gap-1 text-xs"
+            >
+              <Plus className="size-3.5" /> Create Custom Layout Preset
+            </Button>
+          )}
+        </div>
+
+        {editingLayout && (
+          <div className="rounded-xl border border-sky-500/40 bg-sky-500/5 p-3.5 space-y-3">
+            <div className="font-bold text-xs">Customize Document Layout Preset</div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="sm:col-span-2">
+                <Label className="text-[11px]">Preset Name</Label>
+                <Input
+                  value={editingLayout.name}
+                  onChange={(e) => setEditingLayout({ ...editingLayout, name: e.target.value })}
+                  className="mt-1 h-8 text-xs"
+                />
+              </div>
               <div>
-                <Label className="text-[11px]">B&amp;W / Page (₹)</Label>
+                <Label className="text-[11px]">Arrangement</Label>
+                <select
+                  value={editingLayout.arrangement}
+                  onChange={(e) =>
+                    setEditingLayout({
+                      ...editingLayout,
+                      arrangement: e.target.value as 'vertical' | 'horizontal',
+                    })
+                  }
+                  className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                >
+                  <option value="vertical">Vertical (Front Top / Back Below)</option>
+                  <option value="horizontal">Horizontal (Side by Side)</option>
+                </select>
+              </div>
+              <div>
+                <Label className="text-[11px]">Orientation</Label>
+                <select
+                  value={editingLayout.orientation}
+                  onChange={(e) =>
+                    setEditingLayout({
+                      ...editingLayout,
+                      orientation: e.target.value as 'portrait' | 'landscape',
+                    })
+                  }
+                  className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                >
+                  <option value="portrait">Portrait</option>
+                  <option value="landscape">Landscape</option>
+                </select>
+              </div>
+              <div>
+                <Label className="text-[11px]">Slot Width (mm)</Label>
                 <Input
                   type="number"
-                  value={portal.pricing_rules.bwPerPageInr}
-                  disabled={!canEdit}
+                  value={editingLayout.slotWidthMm}
                   onChange={(e) =>
-                    setPortal({
-                      ...portal,
-                      pricing_rules: { ...portal.pricing_rules, bwPerPageInr: Number(e.target.value) },
-                    })
+                    setEditingLayout({ ...editingLayout, slotWidthMm: Number(e.target.value) })
                   }
                   className="mt-1 h-8 text-xs"
                 />
               </div>
               <div>
-                <Label className="text-[11px]">Colour / Page (₹)</Label>
+                <Label className="text-[11px]">Slot Height (mm)</Label>
                 <Input
                   type="number"
-                  value={portal.pricing_rules.colorPerPageInr}
-                  disabled={!canEdit}
+                  value={editingLayout.slotHeightMm}
                   onChange={(e) =>
-                    setPortal({
-                      ...portal,
-                      pricing_rules: { ...portal.pricing_rules, colorPerPageInr: Number(e.target.value) },
-                    })
+                    setEditingLayout({ ...editingLayout, slotHeightMm: Number(e.target.value) })
                   }
                   className="mt-1 h-8 text-xs"
                 />
               </div>
               <div>
-                <Label className="text-[11px]">Passport Sheet (₹)</Label>
+                <Label className="text-[11px]">Spacing (mm)</Label>
                 <Input
                   type="number"
-                  value={portal.pricing_rules.passportSheetInr}
-                  disabled={!canEdit}
+                  value={editingLayout.spacingMm}
                   onChange={(e) =>
-                    setPortal({
-                      ...portal,
-                      pricing_rules: { ...portal.pricing_rules, passportSheetInr: Number(e.target.value) },
-                    })
+                    setEditingLayout({ ...editingLayout, spacingMm: Number(e.target.value) })
                   }
                   className="mt-1 h-8 text-xs"
                 />
               </div>
               <div>
-                <Label className="text-[11px]">4×6 Photo (₹)</Label>
+                <Label className="text-[11px]">Scale (%)</Label>
                 <Input
                   type="number"
-                  value={portal.pricing_rules.photoPrint4x6Inr}
-                  disabled={!canEdit}
+                  min={40}
+                  max={160}
+                  value={editingLayout.scalePercent}
                   onChange={(e) =>
-                    setPortal({
-                      ...portal,
-                      pricing_rules: { ...portal.pricing_rules, photoPrint4x6Inr: Number(e.target.value) },
-                    })
-                  }
-                  className="mt-1 h-8 text-xs"
-                />
-              </div>
-              <div>
-                <Label className="text-[11px]">A4 Photo (₹)</Label>
-                <Input
-                  type="number"
-                  value={portal.pricing_rules.photoPrintA4Inr}
-                  disabled={!canEdit}
-                  onChange={(e) =>
-                    setPortal({
-                      ...portal,
-                      pricing_rules: { ...portal.pricing_rules, photoPrintA4Inr: Number(e.target.value) },
-                    })
+                    setEditingLayout({ ...editingLayout, scalePercent: Number(e.target.value) })
                   }
                   className="mt-1 h-8 text-xs"
                 />
               </div>
             </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setEditingLayout(null)}
+                className="h-7 text-xs"
+              >
+                Cancel
+              </Button>
+              <Button type="button" size="sm" onClick={upsertLayout} className="h-7 text-xs">
+                Save Layout Preset
+              </Button>
+            </div>
           </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {layouts.map((l) => (
+            <div key={l.id} className="rounded-lg border border-border/80 bg-muted/15 p-3 space-y-1.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="font-semibold">{l.name}</div>
+                <Badge variant="outline" className="text-[10px] shrink-0">
+                  {l.arrangement === 'horizontal' ? 'Left + Right' : 'Top + Bottom'}
+                </Badge>
+              </div>
+              <div className="text-[11px] text-muted-foreground">
+                {l.paperSize} ({l.orientation}) • Box: {l.slotWidthMm}×{l.slotHeightMm}mm • Gap: {l.spacingMm}mm • {l.scalePercent}%
+              </div>
+              {canEdit && (
+                <div className="flex gap-2 pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setEditingLayout({ ...l })}
+                    className="h-7 text-[11px]"
+                  >
+                    Edit Dimensions
+                  </Button>
+                  {!l.isBuiltIn && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        const next = {
+                          ...portal,
+                          document_layout_presets: layouts.filter((item) => item.id !== l.id),
+                        };
+                        setPortal(next);
+                        void handleSave(next);
+                      }}
+                      className="h-7 text-[11px] text-destructive"
+                    >
+                      Delete
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
         </div>
       </div>
     </div>

@@ -5,9 +5,16 @@ import {
   DEFAULT_PRINT_SETTINGS,
   PRINT_STORAGE_BUCKET,
 } from '@/lib/print-studio/constants';
-import { createSignedPrintUrl } from '@/lib/print-studio/storage-helper';
+import { composeFrontBackDocumentPdf } from '@/lib/print-studio/image-pdf-processor';
+import { DEFAULT_DOCUMENT_LAYOUT_PRESETS } from '@/lib/print-studio/portal-pricing';
+import {
+  createSignedPrintUrl,
+  downloadPrivatePrintBuffer,
+  uploadPrivatePrintFile,
+} from '@/lib/print-studio/storage-helper';
 import { logPrintJobEvent } from '@/lib/print-studio/whatsapp-intake';
 import type {
+  PrintDocumentLayoutPreset,
   PrintJobFileRecord,
   PrintJobVersionRecord,
 } from '@/types';
@@ -92,7 +99,7 @@ export async function GET(_request: Request, { params }: Params) {
 
 export async function PATCH(request: Request, { params }: Params) {
   try {
-    const { supabase, accountId, userId } = await requireRole('agent');
+    const { supabase, accountId, userId, role } = await requireRole('agent');
     const limit = checkRateLimit(`print-job:${userId}`, RATE_LIMITS.adminAction);
     if (!limit.success) return rateLimitResponse(limit);
 
@@ -180,11 +187,114 @@ export async function PATCH(request: Request, { params }: Params) {
     if (typeof body.status === 'string') {
       update.status = body.status;
     }
+    if (typeof body.estimated_amount_inr === 'number' && Number.isFinite(body.estimated_amount_inr)) {
+      if (role === 'owner' || role === 'admin') {
+        update.estimated_amount_inr = Math.max(0, Number(body.estimated_amount_inr.toFixed(2)));
+      }
+    }
+    if (typeof body.document_layout === 'string' && body.document_layout.trim()) {
+      update.document_layout = body.document_layout.trim();
+    }
     if (body.action === 'cancel') {
       update.status = 'cancelled';
+      update.workflow_stage = 'cancelled';
     } else if (body.action === 'retry') {
       update.status = 'ready_to_print';
+      update.workflow_stage = 'approved';
       update.failure_reason = null;
+    } else if (body.action === 'recompose_layout') {
+      const { data: jobFiles } = await supabase
+        .from('print_job_files')
+        .select('*')
+        .eq('print_job_id', id)
+        .eq('file_role', 'original');
+
+      const frontFile = (jobFiles ?? []).find((f) => f.side === 'front');
+      const backFile = (jobFiles ?? []).find((f) => f.side === 'back');
+
+      if (!frontFile || !backFile) {
+        return NextResponse.json(
+          { error: 'Both original Front Side and Back Side files are required to re-arrange layout.' },
+          { status: 400 },
+        );
+      }
+
+      const layoutPreset: PrintDocumentLayoutPreset =
+        body.layoutPreset && typeof body.layoutPreset === 'object'
+          ? (body.layoutPreset as PrintDocumentLayoutPreset)
+          : DEFAULT_DOCUMENT_LAYOUT_PRESETS.find((l) => l.id === body.document_layout) ??
+            DEFAULT_DOCUMENT_LAYOUT_PRESETS[0];
+
+      const [frontBuf, backBuf] = await Promise.all([
+        downloadPrivatePrintBuffer(supabase, String(frontFile.storage_path)),
+        downloadPrivatePrintBuffer(supabase, String(backFile.storage_path)),
+      ]);
+
+      const composed = await composeFrontBackDocumentPdf({
+        frontBuffer: frontBuf,
+        frontMimeType: String(frontFile.mime_type),
+        backBuffer: backBuf,
+        backMimeType: String(backFile.mime_type),
+        layout: layoutPreset,
+      });
+
+      const readyPdf = await uploadPrivatePrintFile(supabase, {
+        accountId,
+        jobId: id,
+        subRole: 'print_ready',
+        fileName: `${existing.job_code}-${layoutPreset.id}-arranged.pdf`,
+        mimeType: 'application/pdf',
+        buffer: composed.pdfBuffer,
+      });
+
+      const previewJpg = await uploadPrivatePrintFile(supabase, {
+        accountId,
+        jobId: id,
+        subRole: 'versions',
+        fileName: `${existing.job_code}-${layoutPreset.id}-preview.jpg`,
+        mimeType: 'image/jpeg',
+        buffer: composed.previewJpgBuffer,
+      });
+
+      // Remove old generated combined files cleanly before inserting updated layout
+      await supabase
+        .from('print_job_files')
+        .delete()
+        .eq('print_job_id', id)
+        .eq('side', 'combined');
+
+      await supabase.from('print_job_files').insert([
+        {
+          account_id: accountId,
+          print_job_id: id,
+          file_role: 'final_print_ready',
+          side: 'combined',
+          file_name: `${existing.job_code}-${layoutPreset.id}-arranged.pdf`,
+          mime_type: 'application/pdf',
+          file_size: composed.pdfBuffer.length,
+          storage_path: readyPdf.path,
+          sha256: readyPdf.sha256,
+          page_count: 1,
+          detected_kind: 'pdf',
+          metadata: { layoutPreset },
+        },
+        {
+          account_id: accountId,
+          print_job_id: id,
+          file_role: 'working',
+          side: 'combined',
+          file_name: `${existing.job_code}-${layoutPreset.id}-preview.jpg`,
+          mime_type: 'image/jpeg',
+          file_size: composed.previewJpgBuffer.length,
+          storage_path: previewJpg.path,
+          sha256: previewJpg.sha256,
+          page_count: 1,
+          detected_kind: 'document',
+          metadata: { layoutPreset },
+        },
+      ]);
+
+      update.document_layout = layoutPreset.id;
     }
 
     const { data: updated, error: updErr } = await supabase

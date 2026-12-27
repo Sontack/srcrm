@@ -10,6 +10,7 @@ import {
   buildPassportPrintSheet,
   calculatePhotoSheetLayout,
   combineBuffersToPdf,
+  composeFrontBackDocumentPdf,
   inspectPrintBuffer,
   manipulatePdfPages,
   processDocumentBuffer,
@@ -27,11 +28,17 @@ import {
   sortPrintKeyCandidates,
   type PrintKeyCandidate,
 } from './central-key-pool';
-import { calculatePrintOrderEstimate } from './portal-pricing';
+import {
+  calculateCatalogOrderPrice,
+  calculatePrintOrderEstimate,
+  DEFAULT_DOCUMENT_LAYOUT_PRESETS,
+  DEFAULT_SERVICE_CATALOG,
+} from './portal-pricing';
 import {
   verifyRazorpayPaymentSignature,
   verifyRazorpayWebhookSignature,
 } from './portal-service';
+import { buildWhatsAppChatLink, formatWhatsAppInternationalDigits } from '@/app/api/whatsapp/qr/route';
 
 async function makeTestImageBuffer(width = 800, height = 1000): Promise<Buffer> {
   return await sharp({
@@ -352,5 +359,94 @@ describe('AI Print & Photo Studio Engines', () => {
         webhookSecretEncrypted: encryptedSecret,
       }),
     ).toBe(false);
+  });
+
+  it('enforces B&W-only Document Xerox, separate Colour Photo Printing, and catalog pricing snapshots', () => {
+    const xeroxSvc = DEFAULT_SERVICE_CATALOG.find((s) => s.id === 'xerox_a4_bw')!;
+    const photo4x6Svc = DEFAULT_SERVICE_CATALOG.find((s) => s.id === 'photo_4x6')!;
+
+    // Even if someone passes colorMode='color' on Document Xerox, Xerox stays strictly B&W
+    const xeroxSingle = calculateCatalogOrderPrice({
+      service: xeroxSvc,
+      pageCount: 4,
+      copies: 2,
+      duplexMode: 'single',
+      colorMode: 'color',
+    });
+    expect(xeroxSingle.colorMode).toBe('bw');
+    expect(xeroxSingle.totalInr).toBe(16);
+
+    const xeroxDouble = calculateCatalogOrderPrice({
+      service: xeroxSvc,
+      pageCount: 4,
+      copies: 2,
+      duplexMode: 'double',
+    });
+    expect(xeroxDouble.colorMode).toBe('bw');
+    expect(xeroxDouble.totalInr).toBe(12);
+
+    const photoOrder = calculateCatalogOrderPrice({
+      service: photo4x6Svc,
+      pageCount: 1,
+      copies: 3,
+    });
+    expect(photoOrder.colorMode).toBe('color');
+    expect(photoOrder.totalInr).toBe(60);
+  });
+
+  it('arranges Small Voter vertical & Large Aadhaar side-by-side on A4 and rejects missing Back Side', async () => {
+    const front = await makeTestImageBuffer(900, 560);
+    const back = await makeTestImageBuffer(900, 560);
+
+    const voterLayout = DEFAULT_DOCUMENT_LAYOUT_PRESETS.find(
+      (l) => l.id === 'small_voter_vertical',
+    )!;
+    const voterRes = await composeFrontBackDocumentPdf({
+      frontBuffer: front,
+      frontMimeType: 'image/jpeg',
+      backBuffer: back,
+      backMimeType: 'image/jpeg',
+      layout: voterLayout,
+    });
+    expect(voterRes.pageWidthMm).toBe(210);
+    expect(voterRes.pageHeightMm).toBe(297);
+    const voterPdf = await PDFDocument.load(voterRes.pdfBuffer);
+    expect(voterPdf.getPageCount()).toBe(1);
+
+    const aadhaarLayout = DEFAULT_DOCUMENT_LAYOUT_PRESETS.find(
+      (l) => l.id === 'large_aadhaar_side_by_side',
+    )!;
+    const aadhaarRes = await composeFrontBackDocumentPdf({
+      frontBuffer: front,
+      frontMimeType: 'image/jpeg',
+      backBuffer: back,
+      backMimeType: 'image/jpeg',
+      layout: aadhaarLayout,
+    });
+    expect(aadhaarRes.pageWidthMm).toBe(297);
+    expect(aadhaarRes.pageHeightMm).toBe(210);
+    const aadhaarPdf = await PDFDocument.load(aadhaarRes.pdfBuffer);
+    expect(aadhaarPdf.getPageCount()).toBe(1);
+
+    // Missing Back Side MUST throw instead of silently duplicating Front Side
+    await expect(
+      composeFrontBackDocumentPdf({
+        frontBuffer: front,
+        frontMimeType: 'image/jpeg',
+        backBuffer: Buffer.alloc(0),
+        backMimeType: 'image/jpeg',
+        layout: voterLayout,
+      }),
+    ).rejects.toThrow(/Back Side/);
+  });
+
+  it('formats 10-digit Indian WhatsApp number 8145586606 cleanly with +91 for wa.me QR generation', () => {
+    expect(formatWhatsAppInternationalDigits('8145586606')).toBe('918145586606');
+    expect(formatWhatsAppInternationalDigits('08145586606')).toBe('918145586606');
+    expect(formatWhatsAppInternationalDigits('+91 81455 86606')).toBe('918145586606');
+
+    const link = buildWhatsAppChatLink('8145586606', 'Hello');
+    expect(link.formattedPhone).toBe('+918145586606');
+    expect(link.waLink).toBe('https://wa.me/918145586606?text=Hello');
   });
 });
